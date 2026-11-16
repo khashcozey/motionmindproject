@@ -1,0 +1,86 @@
+using System;
+using System.Collections;
+using System.IO;
+using System.Linq;
+using UnityEngine;
+#if UNITY_EDITOR
+using UnityEditor;
+#endif
+
+namespace MotionMind.Study
+{
+    // Created only by the batch test. Never serialized into a participant scene.
+    public class MemorabilityStudySmokeDriver : MonoBehaviour
+    {
+#if UNITY_EDITOR
+        int assertions, errors;
+        string messages = "";
+        void OnEnable() { Application.logMessageReceived += OnLog; }
+        void OnDisable() { Application.logMessageReceived -= OnLog; }
+        void OnLog(string message, string stack, LogType type)
+        {
+            if (type == LogType.Error || type == LogType.Exception || type == LogType.Assert) { errors++; messages += message + "\n"; }
+        }
+        IEnumerator Start()
+        {
+            var checks = RunPilot();
+            string failure = "";
+            while (true) {
+                bool more = false;
+                try { more = checks.MoveNext(); } catch (Exception error) { failure = error.ToString(); }
+                if (failure != "" || !more) break;
+                yield return checks.Current;
+            }
+            var settings = UnityEditor.XR.Management.XRGeneralSettingsPerBuildTarget.XRGeneralSettingsForBuildTarget(BuildTargetGroup.Standalone);
+            settings.InitManagerOnStart = SessionState.GetBool("MotionMind.Recall.PreviousXR", true);
+            EditorUtility.SetDirty(settings);
+            AssetDatabase.SaveAssets();
+            SessionState.SetBool("MotionMind.Recall.Smoke", false);
+            bool passed = failure == "" && errors == 0;
+            Debug.Log("MOTIONMIND_MEMORABILITY_PLAY_" + (passed ? "OK" : "FAILED") + ": " + assertions
+                + " assertions, " + errors + " errors. " + failure + messages);
+            if (Application.isBatchMode) EditorApplication.Exit(passed ? 0 : 1);
+            else EditorApplication.isPlaying = false;
+        }
+
+        IEnumerator RunPilot()
+        {
+            yield return null;
+            var controller = FindObjectOfType<MemorabilityStudyController>();
+            Check(controller != null, "New study controller must start in Play mode.");
+            controller.requiresHeadset = false;
+            controller.SessionOutputRoot = Path.Combine(Path.GetDirectoryName(Application.dataPath), "Library", "MemorabilityPlayChecks");
+            controller.Begin(new StudyConfiguration { participantId = "AUTOMATED_PILOT", seed = 17, pilot = true, drawingSeconds = 0 });
+            Check(controller.Protocol != null && controller.Error == null, "Automated pilot must start and create its isolated records.");
+            var protocol = controller.Protocol;
+            int count = 0;
+            while (protocol.Phase != StudyPhase.Completed) {
+                if (protocol.HasTrial) {
+                    Check(controller.promptLabel.text == StudyReferents.Prompts[protocol.ReferentId - 1], "Participant prompt must match the live protocol referent.");
+                    if (protocol.Phase == StudyPhase.Training && protocol.Source != GestureSource.UD) controller.ConfirmPilotTutorial();
+                    bool creation = protocol.ReferentId == 15 || protocol.ReferentId == 20;
+                    if (creation) Check(!controller.cube.GetComponent<Renderer>().enabled, "Creation trials must start without the cube.");
+                    controller.RecordResponse(true);
+                    Check(controller.ResponseRecorded && controller.Error == null, "A gesture response must record successfully before advancing.");
+                    if (creation) Check(controller.cube.GetComponent<Renderer>().enabled, "Create response must make the cube visible.");
+                    if (protocol.ReferentId == 20) Check(controller.sphere.GetComponent<Renderer>().enabled, "Create-both response must make the sphere visible.");
+                    count++;
+                    yield return null;
+                    controller.Next();
+                }
+                else controller.Next();
+                Check(controller.Error == null, "Every phase transition must succeed.");
+                yield return null;
+            }
+            Check(count == 198 && protocol.Responses == 198, "Real scene/controller must complete exactly 198 opportunities.");
+            var events = File.ReadAllLines(Path.Combine(controller.Log.directory, "events.csv"));
+            Check(events.Count(line => line.Contains("\"response_performed\"")) == 198, "Exactly 198 response markers must reach disk.");
+            Check(events.Count(line => line.Contains("\"session_completed\"")) == 1, "Session completion must be recorded exactly once.");
+            Check(events.Count(line => line.Contains("\"pilot_tutorial_placeholder\"")) == 44, "Both 22-item assigned gesture sets must explicitly log their pilot placeholders.");
+            Check(File.ReadAllLines(Path.Combine(controller.Log.directory, "recall-coding.csv")).Length == 67, "All 66 recall coding rows must be exported.");
+            Check(!string.IsNullOrEmpty(controller.phaseLabel.text) && controller.phaseLabel.text.Contains("complete"), "Participant display must show completion.");
+        }
+        void Check(bool success, string message) { assertions++; if (!success) throw new InvalidOperationException(message); }
+#endif
+    }
+}

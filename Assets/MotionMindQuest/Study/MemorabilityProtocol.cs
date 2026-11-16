@@ -1,0 +1,161 @@
+using System;
+using System.Linq;
+
+namespace MotionMind.Study
+{
+    public enum GestureSource { ED, UD, XD }
+    public enum StudyPhase { Training, Reinforcement, Drawing, RecallInstructions, Recall, BetweenBlocks, Completed, Aborted }
+
+    [Serializable]
+    public class StudyConfiguration
+    {
+        public string participantId = "";
+        public int group = 1;
+        public int seed = 1;
+        public bool pilot = true;
+        public double drawingSeconds = 300;
+        public string materialsManifest = "";
+        public string recordingReference = "";
+    }
+
+    [Serializable]
+    public class BlockSchedule
+    {
+        public GestureSource source;
+        public int[] learningOrder;
+        public int[] recallOrder;
+    }
+
+    // Pure protocol logic: no headset, recognizer, animation, or file access.
+    public class MemorabilityProtocol
+    {
+        public readonly StudyConfiguration configuration;
+        public readonly BlockSchedule[] blocks;
+        public StudyPhase Phase { get; private set; }
+        public int BlockIndex { get; private set; }
+        public int TrialIndex { get; private set; }
+        public int Responses { get; private set; }
+        public bool TutorialShown { get; private set; }
+        public bool Paused { get; private set; }
+        public double DrawingStartedAt { get; private set; }
+        public GestureSource Source => blocks[BlockIndex].source;
+        public bool HasTrial => Phase == StudyPhase.Training || Phase == StudyPhase.Reinforcement || Phase == StudyPhase.Recall;
+        public int ReferentId => !HasTrial ? 0 : (Phase == StudyPhase.Recall ? blocks[BlockIndex].recallOrder : blocks[BlockIndex].learningOrder)[TrialIndex];
+
+        public MemorabilityProtocol(StudyConfiguration config)
+        {
+            if (config == null) throw new ArgumentNullException(nameof(config));
+            if (string.IsNullOrWhiteSpace(config.participantId)) throw new ArgumentException("Enter a pseudonymous participant ID.");
+            if (config.group < 1 || config.group > 3) throw new ArgumentException("Group must be 1, 2, or 3.");
+            if (double.IsNaN(config.drawingSeconds) || double.IsInfinity(config.drawingSeconds) || config.drawingSeconds < 0
+                || (!config.pilot && config.drawingSeconds != 300))
+                throw new ArgumentException("Measured sessions require a 300-second drawing interval.");
+            configuration = new StudyConfiguration {
+                participantId = config.participantId.Trim(), group = config.group, seed = config.seed,
+                pilot = config.pilot, drawingSeconds = config.drawingSeconds,
+                materialsManifest = config.materialsManifest, recordingReference = config.recordingReference
+            };
+            // Table II: each condition occupies each block position once.
+            GestureSource[][] groups = {
+                new[] { GestureSource.ED, GestureSource.UD, GestureSource.XD },
+                new[] { GestureSource.XD, GestureSource.ED, GestureSource.UD },
+                new[] { GestureSource.UD, GestureSource.XD, GestureSource.ED }
+            };
+            var random = new Random(config.seed);
+            blocks = groups[config.group - 1].Select(source => new BlockSchedule {
+                source = source, learningOrder = MakeOrder(random), recallOrder = MakeOrder(random)
+            }).ToArray();
+            Phase = StudyPhase.Training;
+        }
+
+        static int[] MakeOrder(Random random)
+        {
+            var values = Enumerable.Range(1, 22).ToArray();
+            for (int index = values.Length - 1; index > 0; index--) {
+                int other = random.Next(index + 1);
+                int value = values[index]; values[index] = values[other]; values[other] = value;
+            }
+            return values;
+        }
+
+        public void ConfirmTutorial()
+        {
+            RequireActive();
+            if (Phase != StudyPhase.Training || Source == GestureSource.UD)
+                throw new InvalidOperationException("Tutorials belong to ED/XD training only.");
+            TutorialShown = true;
+        }
+
+        public bool CanRecordResponse => !Paused && HasTrial && (Phase != StudyPhase.Training || Source == GestureSource.UD || TutorialShown);
+
+        public void CompleteResponse(double now)
+        {
+            RequireActive();
+            if (!CanRecordResponse) throw new InvalidOperationException("Show the assigned tutorial before recording the training response.");
+            Responses++;
+            if (Phase == StudyPhase.Training) Phase = StudyPhase.Reinforcement;
+            else if (Phase == StudyPhase.Reinforcement) {
+                TutorialShown = false;
+                TrialIndex++;
+                if (TrialIndex == 22) { Phase = StudyPhase.Drawing; DrawingStartedAt = now; TrialIndex = 0; }
+                else Phase = StudyPhase.Training;
+            }
+            else {
+                TrialIndex++;
+                if (TrialIndex == 22) {
+                    TrialIndex = 0;
+                    Phase = BlockIndex == 2 ? StudyPhase.Completed : StudyPhase.BetweenBlocks;
+                }
+            }
+        }
+
+        public double DrawingRemaining(double now) => Phase == StudyPhase.Drawing
+            ? Math.Max(0, configuration.drawingSeconds - (now - DrawingStartedAt)) : 0;
+
+        public void AdvanceBoundary(double now)
+        {
+            RequireActive();
+            if (Phase == StudyPhase.Drawing) {
+                if (DrawingRemaining(now) > 0) throw new InvalidOperationException("The drawing interval has not finished.");
+                Phase = StudyPhase.RecallInstructions;
+            }
+            else if (Phase == StudyPhase.RecallInstructions) Phase = StudyPhase.Recall;
+            else if (Phase == StudyPhase.BetweenBlocks) { BlockIndex++; Phase = StudyPhase.Training; TutorialShown = false; }
+            else throw new InvalidOperationException("Complete the current gesture response before continuing.");
+        }
+
+        public void SetPaused(bool paused)
+        {
+            if (Phase == StudyPhase.Completed || Phase == StudyPhase.Aborted) throw new InvalidOperationException("The session has ended.");
+            Paused = paused;
+            // Drawing measures real elapsed time, including operator pauses.
+        }
+
+        public void Abort() { Phase = StudyPhase.Aborted; Paused = false; }
+        void RequireActive()
+        {
+            if (Paused || Phase == StudyPhase.Completed || Phase == StudyPhase.Aborted)
+                throw new InvalidOperationException("The session is paused or ended.");
+        }
+    }
+
+    public static class StudyReferents
+    {
+        // IDs and wording match the supplied elicitation project.
+        public static readonly string[] Prompts = {
+            "Move yellow cube to the right side of purple capsule", "Move yellow cube to the left side of blue cylinder",
+            "Move yellow cube up", "Move yellow cube down", "Move yellow cube towards yourself", "Move yellow cube away from yourself",
+            "Roll yellow cube clockwise", "Roll yellow cube counter clockwise", "Yaw yellow cube to left", "Yaw yellow cube to right",
+            "Pitch yellow cube up", "Pitch yellow cube down", "Enlarge yellow cube", "Shrink yellow cube", "Create object",
+            "Destroy yellow cube", "Select yellow cube", "Select both yellow cube and green sphere",
+            "Destroy both yellow cube and green sphere", "Create two objects at the same time",
+            "Enlarge both yellow cube and green sphere", "Shrink both yellow cube and green sphere"
+        };
+        public static readonly string[] CubeTriggers = {
+            "MoveToRight", "MoveToLeft", "MoveUp", "MoveDown", "MoveTowards", "MoveAway", "RollClockwise", "RollCounterClockwise",
+            "YawLeft", "YawRight", "PitchUp", "PitchDown", "Enlarge", "Shrink", "Create", "Destory", "Select",
+            "SelectWithSphere", "DestoryWithSphere", "CreateWithSphere", "EnlargeWithSphere", "ShrinkWithSphere"
+        };
+        public static readonly string[] SphereTriggers = { "SphereSelect", "SphereDestory", "SphereCreate", "SphereEnlarge", "SphereShrink" };
+    }
+}
