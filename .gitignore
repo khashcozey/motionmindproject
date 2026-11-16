@@ -1,0 +1,62 @@
+# Unity generated files
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+
+# IDE and generated solution files
+/.vs/
+/.idea/
+/.vscode/
+/.gradle/
+ExportedObj/
+*.csproj
+*.unityproj
+*.sln
+*.slnx
+*.suo
+*.tmp
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+*.pidb.meta
+*.pdb.meta
+*.mdb.meta
+
+# Unity crash reports and exports
+/sysinfo.txt
+/mono_crash.*
+*.apk
+*.aab
+*.unitypackage
+/crashlytics-build.properties
+
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local credentials
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.keystore
+*.jks
+*.pfx
+*.pfx.meta
+
+# Local workspace setup markers
+/.motionmind-configured
+/.motionmind-migration
