@@ -50,7 +50,7 @@ namespace MotionMind.Study
             Check(controller != null, "New study controller must start in Play mode.");
             controller.requiresHeadset = false;
             controller.SessionOutputRoot = Path.Combine(Path.GetDirectoryName(Application.dataPath), "Library", "MemorabilityPlayChecks");
-            controller.Begin(new StudyConfiguration { participantId = "AUTOMATED_PILOT", seed = 17, pilot = true, drawingSeconds = 0 });
+            controller.Begin(new StudyConfiguration { participantId = "AUTOMATED_PILOT", pairId = "AUTOMATED_PAIR", runId = "AUTOMATED_RUN", seed = 17, pilot = true, drawingSeconds = 0 });
             Check(controller.Protocol != null && controller.Error == null, "Automated pilot must start and create its isolated records.");
             var protocol = controller.Protocol;
             int count = 0;

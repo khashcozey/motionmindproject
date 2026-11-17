@@ -60,3 +60,9 @@ Desktop.ini
 # Local workspace setup markers
 /.motionmind-configured
 /.motionmind-migration
+
+# Python backend local artifacts
+__pycache__/
+.pytest_cache/
+*.pyc
+.venv/

@@ -50,7 +50,8 @@ see-through. The measured scene retains the supplied source scene's camera-relat
 stimulus hierarchy, original object layout, clips, and controllers; it does not apply
 the practice scene's near-grab layout or its world-space reparenting. Confirm stimulus
 distance, angular size, visibility, and comfort in a headset pilot. This scene has no
-eye-gaze recording and no automatic recognition or correctness scoring.
+eye-gaze recording or automatic correctness scoring. Optional semantic AI assistance is
+researcher-triggered during assisted recall; see `instant_backend/README.md`.
 An unnamed, time-zero callback was removed from `cubeSelect.anim` because Unity raised
 an animation error when selecting the cube. Its animation curves and timing are unchanged.
 
@@ -130,8 +131,9 @@ Scoring and coder agreement remain an external video-analysis step.
 
 An I/O failure stops further session actions and shows an error. Events already
 written are retained. CSVs are event records, not a resumable application checkpoint.
-The app does not capture participant video/audio, hand-pose datasets, or personal
-demographics. An `animation_command` event means the researcher issued that command,
+The baseline path does not capture participant video/audio. Assisted recall stores
+raw camera JPEG sequences only when a compatible MRUK camera component is available;
+see `instant_backend/README.md`. No audio or hand-pose dataset is captured. An `animation_command` event means the researcher issued that command,
 not that rendering or a participant's correctness was independently verified.
 
 ## Verification
@@ -151,3 +153,13 @@ Automated test records are isolated under ignored `Library/MemorabilityChecks` a
 a zero-second pilot distraction interval; it does not validate original video decoding,
 headset presentation, physical gesture recording, or the five-minute experience in a
 participant session. The non-pilot model timing is covered separately by clock tests.
+
+## Optional Instant assistance
+
+The baseline run remains researcher-operated. For a linked assisted run, use the
+condition and pair/run fields in the operator window. See `instant_backend/README.md`
+for backend startup, camera prerequisites, capture/replay controls, data records,
+and the explicit offline evaluation workflow. This repository still has Meta XR
+Core 74.0.2 and no MRUK, so Quest raw-camera access is an unmet installation and
+hardware validation prerequisite in this checkout. A replay provider is labeled
+for offline tests and must not be represented as live Quest capture.
