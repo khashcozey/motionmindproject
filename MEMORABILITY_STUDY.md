@@ -159,7 +159,16 @@ participant session. The non-pilot model timing is covered separately by clock t
 The baseline run remains researcher-operated. For a linked assisted run, use the
 condition and pair/run fields in the operator window. See `instant_backend/README.md`
 for backend startup, camera prerequisites, capture/replay controls, data records,
-and the explicit offline evaluation workflow. This repository still has Meta XR
-Core 74.0.2 and no MRUK, so Quest raw-camera access is an unmet installation and
-hardware validation prerequisite in this checkout. A replay provider is labeled
-for offline tests and must not be represented as live Quest capture.
+and the explicit offline evaluation workflow. Meta XR Core and MRUK are pinned to
+209.0.0 through Unity Package Manager. The study scene and Meta project config have
+camera access enabled; **Tools > MotionMind > Configure Quest Camera Access** can
+reapply this setup. Raw-camera preview over Quest Link still requires a hardware
+test and the Link app's camera-access permission. A replay provider is labeled for
+offline tests and must not be represented as live Quest capture.
+
+For an immediate camera-only check, stop the current pilot and open **Tools >
+MotionMind > Quest Camera Preview** (Ctrl+Shift+K). This diagnostic starts the
+headset scene without creating participant records or calling the LLM. Verify
+visible room details and moving hands; a frame counter or color-bar test pattern
+does not establish physical camera capture. Stop the preview before starting a
+participant session.

@@ -140,7 +140,10 @@ namespace MotionMind.Editor
                 }
                 configuration.recordingReference = EditorGUILayout.TextField("External video reference", configuration.recordingReference);
                 EditorGUILayout.HelpBox("Start external gesture video/audio recording before beginning. This app writes event markers and coding templates, not participant video or automatic recall scores.", MessageType.Info);
-                if (GUILayout.Button("Begin participant session")) study.Begin(configuration);
+                if (GUILayout.Button("Begin participant session")) {
+                    QuestCameraPreview.StopForStudySession();
+                    study.Begin(configuration);
+                }
                 return;
             }
 
