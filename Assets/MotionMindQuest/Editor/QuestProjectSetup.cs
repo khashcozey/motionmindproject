@@ -84,6 +84,10 @@ namespace MotionMind.Editor
                 new EditorBuildSettingsScene(DesktopScene, true),
                 new EditorBuildSettingsScene(ManipulationScene, true)
             };
+            if (File.Exists(MemorabilityStudySetup.ScenePath))
+                EditorBuildSettings.scenes = EditorBuildSettings.scenes.Concat(new[] {
+                    new EditorBuildSettingsScene(MemorabilityStudySetup.ScenePath, true)
+                }).ToArray();
             AssetDatabase.SaveAssets();
             ValidateScene(scene);
             CreateManipulationScene();
@@ -297,6 +301,15 @@ namespace MotionMind.Editor
         public static void OpenLinkScene() { OpenScene(LinkScene, true); }
         [MenuItem("Tools/MotionMind/Open Hand and Controller Manipulation")]
         public static void OpenManipulationScene() { OpenScene(ManipulationScene, true); }
+        [MenuItem("Tools/MotionMind/Run Direct Interaction")]
+        public static void RunDirectInteraction()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+                throw new InvalidOperationException("Stop Play before starting direct interaction.");
+            OpenManipulationScene();
+            QuestStudyOperator.Open();
+            EditorApplication.isPlaying = true;
+        }
         [MenuItem("Tools/MotionMind/Create Hand and Controller Manipulation Scene")]
         public static void CreateManipulationSceneMenu() { CreateManipulationScene(); }
         private static void OpenScene(string path, bool xr)

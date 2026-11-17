@@ -1,0 +1,183 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using MotionMind.Study;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+
+namespace MotionMind.Editor
+{
+    public static class MemorabilityStudyChecks
+    {
+        static int assertions;
+        public static void Run()
+        {
+            assertions = 0;
+            CheckProtocol();
+            CheckRecordsAndMaterials();
+            CheckScene();
+            Debug.Log("MOTIONMIND_MEMORABILITY_CHECKS_OK: " + assertions + " assertions; 594 trial opportunities across all three counterbalance groups.");
+        }
+
+        static void CheckProtocol()
+        {
+            GestureSource[][] expected = {
+                new[] { GestureSource.ED, GestureSource.UD, GestureSource.XD },
+                new[] { GestureSource.XD, GestureSource.ED, GestureSource.UD },
+                new[] { GestureSource.UD, GestureSource.XD, GestureSource.ED }
+            };
+            for (int group = 1; group <= 3; group++) {
+                var protocol = new MemorabilityProtocol(new StudyConfiguration { participantId = "P" + group, group = group, pilot = false });
+                Check(protocol.blocks.Select(block => block.source).SequenceEqual(expected[group - 1]), "Group order must match Table II.");
+                double now = 0;
+                int trials = 0;
+                foreach (var block in protocol.blocks) {
+                    Check(block.learningOrder.OrderBy(id => id).SequenceEqual(Enumerable.Range(1, 22)), "Every learning order must contain all 22 unique referents.");
+                    Check(block.recallOrder.OrderBy(id => id).SequenceEqual(Enumerable.Range(1, 22)), "Every recall order must contain all 22 unique referents.");
+                    for (int index = 0; index < 22; index++) {
+                        Check(protocol.Phase == StudyPhase.Training && protocol.ReferentId == block.learningOrder[index], "Training must use the scheduled referent.");
+                        if (block.source != GestureSource.UD) {
+                            Reject(() => protocol.CompleteResponse(now), "ED/XD training must wait for its tutorial.");
+                            protocol.ConfirmTutorial();
+                        }
+                        protocol.CompleteResponse(now += 1); trials++;
+                        Check(protocol.Phase == StudyPhase.Reinforcement && protocol.ReferentId == block.learningOrder[index], "Reinforcement must immediately repeat the SAME referent.");
+                        protocol.CompleteResponse(now += 1); trials++;
+                    }
+                    Check(protocol.Phase == StudyPhase.Drawing && !protocol.HasTrial, "All training/reinforcement pairs must precede drawing.");
+                    Reject(() => protocol.CompleteResponse(now), "Drawing must not accept gesture responses.");
+                    Reject(() => protocol.AdvanceBoundary(now + 299), "Drawing must not end before five minutes.");
+                    protocol.SetPaused(true);
+                    Reject(() => protocol.AdvanceBoundary(now + 300), "A paused session must not advance.");
+                    protocol.SetPaused(false);
+                    now += 300;
+                    Check(protocol.DrawingRemaining(now) == 0, "Drawing time must reflect real elapsed time across pauses.");
+                    protocol.AdvanceBoundary(now);
+                    Check(protocol.Phase == StudyPhase.RecallInstructions, "Recall instructions must appear before recall trials.");
+                    protocol.AdvanceBoundary(now);
+                    for (int index = 0; index < 22; index++) {
+                        Check(protocol.Phase == StudyPhase.Recall && protocol.ReferentId == block.recallOrder[index], "Recall must use its saved order without training tutorials.");
+                        Reject(protocol.ConfirmTutorial, "Recall must not expose gesture tutorials.");
+                        protocol.CompleteResponse(now += 1); trials++;
+                    }
+                    if (protocol.Phase == StudyPhase.BetweenBlocks) protocol.AdvanceBoundary(now);
+                }
+                Check(trials == 198 && protocol.Responses == 198 && protocol.Phase == StudyPhase.Completed, "Every group must finish after exactly 198 opportunities.");
+                Reject(() => protocol.CompleteResponse(now), "Completed sessions must reject more responses.");
+                Reject(() => protocol.AdvanceBoundary(now), "Completed sessions must reject block advances.");
+            }
+
+            Reject(() => new MemorabilityProtocol(new StudyConfiguration()), "Participant labels must not be empty.");
+            Reject(() => new MemorabilityProtocol(new StudyConfiguration { participantId = "P", group = 4 }), "Invalid groups must be rejected.");
+            Reject(() => new MemorabilityProtocol(new StudyConfiguration { participantId = "P", pilot = false, drawingSeconds = 1 }), "Measured sessions must not shorten retention.");
+            var mutable = new StudyConfiguration { participantId = "P", pilot = false };
+            var fixedConfig = new MemorabilityProtocol(mutable);
+            mutable.drawingSeconds = 0;
+            Check(fixedConfig.configuration.drawingSeconds == 300, "Session configuration must be snapshotted, not changed by setup UI edits.");
+            var repeat = new MemorabilityProtocol(new StudyConfiguration { participantId = "P", seed = 42 });
+            var repeatAgain = new MemorabilityProtocol(new StudyConfiguration { participantId = "P", seed = 42 });
+            Check(repeat.blocks.Zip(repeatAgain.blocks, (a, b) => a.learningOrder.SequenceEqual(b.learningOrder) && a.recallOrder.SequenceEqual(b.recallOrder)).All(equal => equal), "A saved seed must reproduce both schedules.");
+            repeat.SetPaused(true);
+            Reject(repeat.ConfirmTutorial, "Pause must block tutorial confirmation.");
+            repeat.Abort();
+            Reject(() => repeat.AdvanceBoundary(0), "Aborted sessions must reject advances.");
+        }
+
+        static void CheckRecordsAndMaterials()
+        {
+            string root = Path.Combine(Path.GetDirectoryName(Application.dataPath), "Library", "MemorabilityChecks", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            var previous = CultureInfo.CurrentCulture;
+            try {
+                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-CA");
+                var protocol = new MemorabilityProtocol(new StudyConfiguration { participantId = "P,\"07/é", recordingReference = "recording,07.mp4" });
+                var log = new MemorabilitySessionLog(protocol, null, 10, root);
+                log.Append("researcher_note", protocol, 10.125, "quoted \"note\", with\na newline");
+                var rows = ReadCsv(Path.Combine(log.directory, "events.csv"));
+                Check(rows.Count == 3 && rows.All(row => row.Length == 13), "CSV must preserve a multiline quoted field without corrupting rows.");
+                Check(rows[2][2] == "P,\"07/é" && rows[2][12] == "quoted \"note\", with\na newline", "CSV text must round-trip intact.");
+                Check(rows[2][5] == "0.125000", "CSV numbers must be locale-independent.");
+                Check(rows[2][3] == "true", "Pilot events must be explicitly identified.");
+                var coding = ReadCsv(Path.Combine(log.directory, "recall-coding.csv"));
+                Check(coding.Count == 67 && coding.Skip(1).All(row => row.Length == 12 && row[8] == "" && row[9] == ""), "Coding export must contain 66 recall rows with blank scores, not invented correctness.");
+                var other = new MemorabilitySessionLog(protocol, null, 10, root);
+                Check(other.directory != log.directory && ReadCsv(Path.Combine(log.directory, "events.csv")).Count == 3, "Repeated participant labels must not merge or overwrite sessions.");
+                Check(File.ReadAllText(Path.Combine(log.directory, "session.json")).Contains("Quest 3"), "Hardware adaptations must be recorded in the session manifest.");
+
+                var incomplete = new GestureMaterials { root = root, provenance = "fixture" };
+                Reject(incomplete.ValidateMeasuredSession, "Incomplete original gesture sets must block measured sessions.");
+                var items = new List<GestureTutorial>();
+                File.WriteAllText(Path.Combine(root, "fixture.mp4"), "validation fixture, not a playable tutorial");
+                foreach (var source in new[] { "ED", "XD" })
+                for (int id = 1; id <= 22; id++) items.Add(new GestureTutorial { source = source, referentId = id, description = "Test schema entry", video = "fixture.mp4" });
+                var complete = new GestureMaterials { root = root, provenance = "fixture", tutorials = items.ToArray() };
+                complete.ValidateMeasuredSession();
+                Check(true, "All 44 described video references must pass manifest structure validation.");
+                string manifestPath = Path.Combine(root, "original-materials.json");
+                File.WriteAllText(manifestPath, JsonUtility.ToJson(complete, true), new UTF8Encoding(true));
+                var loaded = GestureMaterials.Load(manifestPath);
+                loaded.ValidateMeasuredSession();
+                using (var hash = System.Security.Cryptography.SHA256.Create())
+                    Check(loaded.sha256 == BitConverter.ToString(hash.ComputeHash(File.ReadAllBytes(manifestPath))).Replace("-", "").ToLowerInvariant(),
+                        "Material provenance hash must cover the original file bytes, including a UTF-8 BOM.");
+                var archived = new MemorabilitySessionLog(protocol, loaded, 10, root);
+                Check(File.ReadAllBytes(Path.Combine(archived.directory, "materials-manifest.json")).SequenceEqual(File.ReadAllBytes(manifestPath)),
+                    "The exact original material manifest must be archived with the session.");
+                complete.tutorials = items.Concat(new[] { items[0] }).ToArray();
+                Reject(complete.ValidateMeasuredSession, "Duplicate gesture definitions must be rejected.");
+            }
+            finally { CultureInfo.CurrentCulture = previous; }
+        }
+
+        static void CheckScene()
+        {
+            if (!File.Exists(MemorabilityStudySetup.ScenePath)) MemorabilityStudySetup.CreateScene();
+            else EditorSceneManager.OpenScene(MemorabilityStudySetup.ScenePath);
+            var study = UnityEngine.Object.FindObjectOfType<MemorabilityStudyController>();
+            Check(study != null && study.phaseLabel != null && study.promptLabel != null && study.tutorialSurface != null, "Study scene must contain its controller and participant displays.");
+            Check(study.requiresHeadset && study.cube.enabled && study.sphere.enabled, "Measured apparatus must retain its headset requirement and response Animators.");
+            Check(UnityEngine.Object.FindObjectsOfType<QuestObjectManipulation>().Length == 0, "Free grabbing must not control measured trial responses.");
+            Check(UnityEngine.Object.FindObjectsOfType<Initialization>().All(component => !component.enabled)
+                && UnityEngine.Object.FindObjectsOfType<changeReferent>().All(component => !component.enabled),
+                "Legacy modality counters and keyboard handlers must be disabled in the new study scene.");
+            var cubeTriggers = study.cube.parameters.Where(item => item.type == AnimatorControllerParameterType.Trigger).Select(item => item.name).ToArray();
+            var sphereTriggers = study.sphere.parameters.Where(item => item.type == AnimatorControllerParameterType.Trigger).Select(item => item.name).ToArray();
+            Check(StudyReferents.CubeTriggers.All(cubeTriggers.Contains) && StudyReferents.SphereTriggers.All(sphereTriggers.Contains), "Every referent must map to an existing Animator trigger.");
+            Check(study.cube.runtimeAnimatorController.animationClips.Concat(study.sphere.runtimeAnimatorController.animationClips)
+                .All(clip => AnimationUtility.GetAnimationEvents(clip).All(item => !string.IsNullOrWhiteSpace(item.functionName))),
+                "Response clips must not contain unnamed animation callbacks that fail during participant trials.");
+            Check(GameObject.Find("Cylinder").transform.IsChildOf(Camera.main.transform), "The study must preserve the supplied source scene's camera-relative stimulus hierarchy.");
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        }
+
+        static List<string[]> ReadCsv(string path)
+        {
+            var rows = new List<string[]>(); var fields = new List<string>(); var field = new StringBuilder(); bool quoted = false;
+            string csv = File.ReadAllText(path);
+            for (int index = 0; index < csv.Length; index++) {
+                char value = csv[index];
+                if (value == '"') {
+                    if (quoted && index + 1 < csv.Length && csv[index + 1] == '"') { field.Append('"'); index++; }
+                    else quoted = !quoted;
+                }
+                else if (!quoted && (value == ',' || value == '\n')) {
+                    fields.Add(field.ToString()); field.Clear();
+                    if (value == '\n') { rows.Add(fields.ToArray()); fields.Clear(); }
+                }
+                else field.Append(value);
+            }
+            return rows;
+        }
+        static void Check(bool success, string message) { assertions++; if (!success) throw new InvalidOperationException(message); }
+        static void Reject(Action action, string message)
+        {
+            bool rejected = false;
+            try { action(); } catch (ArgumentException) { rejected = true; } catch (InvalidOperationException) { rejected = true; } catch (InvalidDataException) { rejected = true; }
+            Check(rejected, message);
+        }
+    }
+}

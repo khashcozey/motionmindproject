@@ -5,7 +5,7 @@ using UnityEngine.SceneManagement;
 
 namespace MotionMind.Editor
 {
-    // Researcher display only: no new trial logic, device recording, or scoring.
+    // Mode launcher and researcher guide; no device recording or recall scoring.
     public class QuestStudyOperator : EditorWindow
     {
         [MenuItem("Tools/MotionMind/Study Operator Guide and Hand Status")]
@@ -15,27 +15,51 @@ namespace MotionMind.Editor
         void OnGUI()
         {
             EditorGUILayout.LabelField("Scene", SceneManager.GetActiveScene().name);
+            if (SceneManager.GetActiveScene().path == MemorabilityStudySetup.ScenePath) {
+                EditorGUILayout.HelpBox("UD/ED/XD recall uses the Memorability Study Operator window.", MessageType.Info);
+                if (GUILayout.Button("Open Memorability Study Operator")) MemorabilityStudyOperator.Open();
+                return;
+            }
             bool sandbox = SceneManager.GetActiveScene().path == QuestProjectSetup.ManipulationScene;
             EditorGUILayout.HelpBox(sandbox
                 ? "Manipulation sandbox: trial scripts and Animators are disabled. Stop Play and open Quest Link Study for participant sessions."
-                : "This repository runs speech/gesture elicitation. It does not implement the supplied paper's UD/ED/XD recall study.", MessageType.Info);
-            EditorGUILayout.LabelField("Original study: researcher keyboard", EditorStyles.boldLabel);
-            EditorGUILayout.LabelField("1: Speech > Speech+Gesture > Gesture");
-            EditorGUILayout.LabelField("2: Gesture > Speech > Speech+Gesture");
-            EditorGUILayout.LabelField("3: Speech+Gesture > Gesture > Speech");
-            EditorGUILayout.LabelField("All assignments begin with 6 practice items.");
-            EditorGUILayout.LabelField("Up: cue; Right: response/advance; Down: reset.");
-            EditorGUILayout.LabelField("After final item: Up then Left to change block.");
-            EditorGUILayout.HelpBox("Click Game view before using keys. The participant proposes a gesture; the researcher triggers the result. Prescribing sandbox pinch controls changes the elicitation task.", MessageType.None);
-            if (EditorApplication.isPlaying && !sandbox && Initialization.HasActiveBlock) {
-                EditorGUILayout.LabelField("Block", Initialization.order == 0 ? "Practice" : Initialization.order + " / 3");
-                int index = Initialization.order == 0 ? Initialization.j : Initialization.i;
-                EditorGUILayout.LabelField("Completed items", index + " / " + (Initialization.order == 0 ? 6 : 22));
+                : "This scene runs speech/gesture elicitation. For UD/ED/XD recall, use Tools > MotionMind > Run Memorability Study.", MessageType.Info);
+            if (!EditorApplication.isPlayingOrWillChangePlaymode && GUILayout.Button("Run Memorability Study (UD / ED / XD)")) {
+                MemorabilityStudySetup.RunStudy();
+                GUIUtility.ExitGUI();
+            }
+            if (!EditorApplication.isPlayingOrWillChangePlaymode
+                && GUILayout.Button("Run Direct Interaction (grab, move, rotate, resize)")) {
+                QuestProjectSetup.RunDirectInteraction();
+                GUIUtility.ExitGUI();
+            }
+            if (sandbox) {
+                EditorGUILayout.LabelField("Direct interaction controls", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField("Hands: release your pinch, then pinch near an object or aim a grab ray.");
+                EditorGUILayout.LabelField("Controllers: aim at an object and hold the grip button.");
+                EditorGUILayout.LabelField("Move / rotate while holding; grab the same object with both hands to resize.");
+                EditorGUILayout.LabelField("Keyboard R: bring objects back in front of your current position.");
+            } else {
+                EditorGUILayout.LabelField("Original study: researcher keyboard", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField("1: Speech > Speech+Gesture > Gesture");
+                EditorGUILayout.LabelField("2: Gesture > Speech > Speech+Gesture");
+                EditorGUILayout.LabelField("3: Speech+Gesture > Gesture > Speech");
+                EditorGUILayout.LabelField("All assignments begin with 6 practice items.");
+                EditorGUILayout.LabelField("Up: cue; Right: response/advance; Down: reset.");
+                EditorGUILayout.LabelField("After final item: Up then Left to change block.");
+                EditorGUILayout.HelpBox("Click Game view before using keys. The participant proposes a gesture; the researcher triggers the result. Prescribing sandbox pinch controls changes the elicitation task.", MessageType.None);
+                if (EditorApplication.isPlaying && Initialization.HasActiveBlock) {
+                    EditorGUILayout.LabelField("Block", Initialization.order == 0 ? "Practice" : Initialization.order + " / 3");
+                    int index = Initialization.order == 0 ? Initialization.j : Initialization.i;
+                    EditorGUILayout.LabelField("Completed items", index + " / " + (Initialization.order == 0 ? 6 : 22));
+                }
             }
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Live optical hand tracking", EditorStyles.boldLabel);
             var adapter = Object.FindObjectOfType<QuestObjectManipulation>();
             if (EditorApplication.isPlaying && adapter != null) {
+                if (adapter.WaitingForHeadTracking)
+                    EditorGUILayout.HelpBox("Waiting for a tracked headset pose. Wear the headset and keep Quest Link active; objects will be placed in front of you when tracking starts.", MessageType.Info);
                 EditorGUILayout.LabelField("App resets (includes startup)", adapter.ResetCount.ToString());
                 EditorGUILayout.LabelField("Held: left / right", adapter.HeldObject(0) + " / " + adapter.HeldObject(1));
                 EditorGUILayout.HelpBox("Reset uses keyboard R only. Pinch with your palm facing the object; a palm-facing-you pinch can invoke Meta's system menu and is excluded from grabbing.", MessageType.None);

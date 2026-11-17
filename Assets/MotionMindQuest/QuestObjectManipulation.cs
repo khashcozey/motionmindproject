@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using UnityEngine;
+using UnityEngine.XR;
 
 // Direct manipulation only. Does not advance trials or record tracking data.
 public class QuestObjectManipulation : MonoBehaviour
@@ -12,6 +13,7 @@ public class QuestObjectManipulation : MonoBehaviour
     public float nearGrabDistance = 0.12f;
     public float rayDistance = 4f;
     public int ResetCount { get; private set; }
+    public bool WaitingForHeadTracking { get; private set; } = true;
     public string HeldObject(int side) { return held[side] == null ? "None" : held[side].name; }
 
     public struct GripPose
@@ -38,7 +40,28 @@ public class QuestObjectManipulation : MonoBehaviour
     Material rayMaterial;
 
     void Awake() { InitializeObjects(); }
-    IEnumerator Start() { yield return new WaitForSecondsRealtime(0.5f); ResetObjects(); }
+    IEnumerator Start()
+    {
+        // Link can take several seconds to supply a head pose. Placing objects
+        // after a fixed half-second anchors them at an untracked camera origin.
+        while (rig != null && !TryGetTrackedHeadPose(out _, out _)) yield return null;
+        // Let the camera rig apply the newly available pose before placement.
+        yield return null;
+        ResetObjects();
+        WaitingForHeadTracking = false;
+        Debug.Log("MotionMind: direct-interaction objects placed in front of the tracked headset.");
+    }
+
+    static bool TryGetTrackedHeadPose(out Vector3 position, out Quaternion rotation)
+    {
+        position = Vector3.zero;
+        rotation = Quaternion.identity;
+        var head = InputDevices.GetDeviceAtXRNode(XRNode.Head);
+        return head.isValid
+            && head.TryGetFeatureValue(CommonUsages.isTracked, out bool tracked) && tracked
+            && head.TryGetFeatureValue(CommonUsages.devicePosition, out position)
+            && head.TryGetFeatureValue(CommonUsages.deviceRotation, out rotation);
+    }
 
     public void InitializeObjects()
     {
@@ -56,7 +79,7 @@ public class QuestObjectManipulation : MonoBehaviour
 
     void LateUpdate()
     {
-        if (rig == null) return;
+        if (rig == null || WaitingForHeadTracking) return;
         // Keep reset independent of Meta's virtual button/hand mappings.
         if (Input.GetKeyDown(KeyCode.R)) ResetObjects();
         Physics.SyncTransforms();
@@ -210,7 +233,15 @@ public class QuestObjectManipulation : MonoBehaviour
         InitializeObjects();
         held[0] = held[1] = twoHandTarget = null;
         armed[0] = armed[1] = false;
-        if (Camera.main != null) {
+        if (rig != null && TryGetTrackedHeadPose(out var headPosition, out var headRotation)) {
+            // OpenXR can apply the head pose for rendering without updating the
+            // camera transform yet. Use the tracked pose in the rig's space so
+            // the floor-origin camera cannot place objects down at the feet.
+            var trackingSpace = rig.trackingSpace != null ? rig.trackingSpace : rig.transform;
+            transform.position = trackingSpace.TransformPoint(headPosition);
+            transform.rotation = Quaternion.Euler(0, (trackingSpace.rotation * headRotation).eulerAngles.y, 0);
+        }
+        else if (Camera.main != null) {
             transform.position = Camera.main.transform.position;
             transform.rotation = Quaternion.Euler(0, Camera.main.transform.eulerAngles.y, 0);
         }
