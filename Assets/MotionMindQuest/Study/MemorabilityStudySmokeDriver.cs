@@ -54,18 +54,41 @@ namespace MotionMind.Study
             Check(controller.Protocol != null && controller.Error == null, "Automated pilot must start and create its isolated records.");
             var protocol = controller.Protocol;
             int count = 0;
+            int specialRecall = 0;
             while (protocol.Phase != StudyPhase.Completed) {
                 if (protocol.HasTrial) {
                     Check(controller.promptLabel.text == StudyReferents.Prompts[protocol.ReferentId - 1], "Participant prompt must match the live protocol referent.");
                     if (protocol.Phase == StudyPhase.Training && protocol.Source != GestureSource.UD) controller.ConfirmPilotTutorial();
                     bool creation = protocol.ReferentId == 15 || protocol.ReferentId == 20;
                     if (creation) Check(!controller.cube.GetComponent<Renderer>().enabled, "Creation trials must start without the cube.");
-                    controller.RecordResponse(true);
+                    if (protocol.Phase == StudyPhase.Recall && specialRecall < 2) {
+                        if (specialRecall == 0) {
+                            int alternative = protocol.ReferentId == 22 ? 1 : protocol.ReferentId + 1;
+                            controller.RecordEvaluation(GestureEvaluation.Incorrect);
+                            Check(!controller.ResponseRecorded, "Evaluation must not execute or finish the trial.");
+                            controller.ExecuteManualAction(alternative);
+                            Check(controller.ExecutedIntentId == alternative && controller.ExecutedIntentId != protocol.ReferentId,
+                                "An incorrect gesture can execute an alternative referent.");
+                        } else {
+                            controller.RecordEvaluation(GestureEvaluation.NoGesture);
+                            controller.NoObjectResponse();
+                            Check(controller.ExecutedIntentId == 0 && controller.CanAdvanceTrial,
+                                "No gesture can be logged without animation.");
+                        }
+                        specialRecall++;
+                    } else controller.RecordResponse(true);
                     Check(controller.ResponseRecorded && controller.Error == null, "A gesture response must record successfully before advancing.");
-                    if (creation) Check(controller.cube.GetComponent<Renderer>().enabled, "Create response must make the cube visible.");
-                    if (protocol.ReferentId == 20) Check(controller.sphere.GetComponent<Renderer>().enabled, "Create-both response must make the sphere visible.");
+                    Check(!controller.CanManualRespond, "A completed response must block a second action or evaluation.");
+                    if (controller.ExecutedIntentId != 0)
+                        Check(!controller.CanAdvanceTrial, "Advancement must wait for the object animation.");
+                    if (creation && controller.ExecutedIntentId == protocol.ReferentId)
+                        Check(controller.cube.GetComponent<Renderer>().enabled, "Create response must make the cube visible.");
+                    if (protocol.ReferentId == 20 && controller.ExecutedIntentId == protocol.ReferentId)
+                        Check(controller.sphere.GetComponent<Renderer>().enabled, "Create-both response must make the sphere visible.");
                     count++;
-                    yield return null;
+                    double waitStart = controller.Now;
+                    while (!controller.CanAdvanceTrial && controller.Now - waitStart < 5) yield return null;
+                    Check(controller.CanAdvanceTrial, "Object animation must finish before advancing.");
                     controller.Next();
                 }
                 else controller.Next();
@@ -74,7 +97,12 @@ namespace MotionMind.Study
             }
             Check(count == 198 && protocol.Responses == 198, "Real scene/controller must complete exactly 198 opportunities.");
             var events = File.ReadAllLines(Path.Combine(controller.Log.directory, "events.csv"));
-            Check(events.Count(line => line.Contains("\"response_performed\"")) == 198, "Exactly 198 response markers must reach disk.");
+            Check(events.Count(line => line.Contains("\"response_performed\"")) == 197, "Performed response markers must reach disk for animated responses.");
+            var woz = File.ReadAllLines(Path.Combine(controller.Log.directory, "woz-events.csv"));
+            Check(woz.Any(line => line.Contains("\"Incorrect\"") && line.Contains("\"action_executed\"")),
+                "Alternative action and independent incorrect evaluation must reach the WoZ log.");
+            Check(woz.Any(line => line.Contains("\"NoGesture\"") && line.Contains("\"no_object_response\"")),
+                "No gesture and no response must reach the WoZ log.");
             Check(events.Count(line => line.Contains("\"session_completed\"")) == 1, "Session completion must be recorded exactly once.");
             Check(events.Count(line => line.Contains("\"pilot_tutorial_placeholder\"")) == 44, "Both 22-item assigned gesture sets must explicitly log their pilot placeholders.");
             Check(File.ReadAllLines(Path.Combine(controller.Log.directory, "recall-coding.csv")).Length == 67, "All 66 recall coding rows must be exported.");

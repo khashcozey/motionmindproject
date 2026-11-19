@@ -5,6 +5,7 @@ namespace MotionMind.Study
 {
     public enum GestureSource { ED, UD, XD }
     public enum StudyPhase { Training, Reinforcement, Drawing, RecallInstructions, Recall, BetweenBlocks, Completed, Aborted }
+    public enum GestureEvaluation { Correct, Incorrect, Ambiguous, NoGesture }
 
     [Serializable]
     public class StudyConfiguration
@@ -163,6 +164,14 @@ namespace MotionMind.Study
 
     public static class StudyReferents
     {
+        public static string Category(int id)
+        {
+            if (id < 1 || id > Prompts.Length) throw new ArgumentOutOfRangeException(nameof(id));
+            if (id <= 6) return "Movement";
+            if (id <= 12) return "Rotation";
+            if (id == 13 || id == 14 || id == 21 || id == 22) return "Scaling";
+            return "Abstract Actions";
+        }
         // IDs and wording match the supplied elicitation project.
         public static readonly string[] Prompts = {
             "Move yellow cube to the right side of purple capsule", "Move yellow cube to the left side of blue cylinder",
@@ -179,5 +188,12 @@ namespace MotionMind.Study
             "SelectWithSphere", "DestoryWithSphere", "CreateWithSphere", "EnlargeWithSphere", "ShrinkWithSphere"
         };
         public static readonly string[] SphereTriggers = { "SphereSelect", "SphereDestory", "SphereCreate", "SphereEnlarge", "SphereShrink" };
+        public static readonly string[] CubeClipNames = {
+            "cubeMoveRight", "cubeMoveLeft", "cubeMoveUp", "cubeMoveDown", "cubeMoveTowards", "cubeMoveAway",
+            "cubeRollClockwise", "cubeRollCounterClockwise", "cubeYawLeft", "cubeYawRight", "cubePitchUp", "cubePitchDown",
+            "cubeEnlarge", "cubeShrink", "cubeCreate", "cubeDestroy", "cubeSelect", "cubeSelect", "cubeDestroy",
+            "cubeCreate", "cubeEnlarge", "cubeShrink"
+        };
+        public static readonly string[] SphereClipNames = { "sphereSelect", "sphereDestory", "sphereCreate", "sphereEnlarge", "sphereShrink" };
     }
 }

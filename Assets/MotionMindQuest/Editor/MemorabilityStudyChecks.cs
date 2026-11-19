@@ -128,6 +128,12 @@ namespace MotionMind.Editor
                 Check(rows[2][3] == "true", "Pilot events must be explicitly identified.");
                 var coding = ReadCsv(Path.Combine(log.directory, "recall-coding.csv"));
                 Check(coding.Count == 67 && coding.Skip(1).All(row => row.Length == 12 && row[8] == "" && row[9] == ""), "Coding export must contain 66 recall rows with blank scores, not invented correctness.");
+                log.AppendWoZ("gesture_evaluated", protocol, 10.25, GestureEvaluation.Incorrect, 0);
+                log.AppendWoZ("action_executed", protocol, 10.5, GestureEvaluation.Incorrect, 2);
+                var woz = ReadCsv(Path.Combine(log.directory, "woz-events.csv"));
+                Check(woz.Count == 3 && woz.All(row => row.Length == 13), "WoZ events must have separate fixed columns.");
+                Check(woz[1][9] == protocol.ReferentId.ToString() && woz[1][10] == "Incorrect" && woz[1][11] == "attempted" && woz[1][12] == "" &&
+                    woz[2][12] == "2", "Requested action, evaluation, attempt, and executed action must be independent.");
                 var other = new MemorabilitySessionLog(protocol, null, 10, root);
                 Check(other.directory != log.directory && ReadCsv(Path.Combine(log.directory, "events.csv")).Count == 3, "Repeated participant labels must not merge or overwrite sessions.");
                 Check(File.ReadAllText(Path.Combine(log.directory, "session.json")).Contains("Quest 3"), "Hardware adaptations must be recorded in the session manifest.");
@@ -171,6 +177,18 @@ namespace MotionMind.Editor
             var cubeTriggers = study.cube.parameters.Where(item => item.type == AnimatorControllerParameterType.Trigger).Select(item => item.name).ToArray();
             var sphereTriggers = study.sphere.parameters.Where(item => item.type == AnimatorControllerParameterType.Trigger).Select(item => item.name).ToArray();
             Check(StudyReferents.CubeTriggers.All(cubeTriggers.Contains) && StudyReferents.SphereTriggers.All(sphereTriggers.Contains), "Every referent must map to an existing Animator trigger.");
+            Check(StudyReferents.Prompts.Length == 22 && StudyReferents.CubeTriggers.Length == 22 &&
+                StudyReferents.CubeClipNames.Length == 22 && StudyReferents.SphereTriggers.Length == 5 &&
+                StudyReferents.SphereClipNames.Length == 5, "All 22 manual actions must have complete mappings.");
+            var clipNames = study.cube.runtimeAnimatorController.animationClips.Concat(study.sphere.runtimeAnimatorController.animationClips)
+                .Select(clip => clip.name).ToArray();
+            Check(StudyReferents.CubeClipNames.Concat(StudyReferents.SphereClipNames).All(clipNames.Contains),
+                "Every manual action must map to an existing animation clip.");
+            Check(Enumerable.Range(1, 22).Count(id => StudyReferents.Category(id) == "Movement") == 6 &&
+                Enumerable.Range(1, 22).Count(id => StudyReferents.Category(id) == "Rotation") == 6 &&
+                Enumerable.Range(1, 22).Count(id => StudyReferents.Category(id) == "Scaling") == 4 &&
+                Enumerable.Range(1, 22).Count(id => StudyReferents.Category(id) == "Abstract Actions") == 6,
+                "Manual action categories must cover each referent exactly once.");
             Check(study.cube.runtimeAnimatorController.animationClips.Concat(study.sphere.runtimeAnimatorController.animationClips)
                 .All(clip => AnimationUtility.GetAnimationEvents(clip).All(item => !string.IsNullOrWhiteSpace(item.functionName))),
                 "Response clips must not contain unnamed animation callbacks that fail during participant trials.");
