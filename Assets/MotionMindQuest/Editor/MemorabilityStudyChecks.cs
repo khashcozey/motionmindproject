@@ -20,7 +20,31 @@ namespace MotionMind.Editor
             CheckProtocol();
             CheckRecordsAndMaterials();
             CheckScene();
+            CheckAssistanceGuards();
             Debug.Log("MOTIONMIND_MEMORABILITY_CHECKS_OK: " + assertions + " assertions; 594 trial opportunities across all three counterbalance groups.");
+        }
+
+        static void CheckAssistanceGuards()
+        {
+            Reject(() => new MemorabilityProtocol(new StudyConfiguration { participantId = "P", condition = "assisted" }),
+                "Assisted runs require approved external processing.");
+            var config = new StudyConfiguration { participantId = "P", condition = "assisted", approvedExternalProcessing = true,
+                pairId = "pair", runId = "run", runOrdinal = 2, assignedConditionOrder = "baseline-first" };
+            var protocol = new MemorabilityProtocol(config);
+            Check(!GestureInference.Eligible(new StudyConfiguration { condition = "baseline" }, StudyPhase.Recall,
+                false, false, true, true, false, false), "Baseline cannot request AI.");
+            Check(!GestureInference.Eligible(config, StudyPhase.Training, false, false, true, true, false, false),
+                "Assistance is restricted to recall.");
+            Check(!GestureInference.Eligible(config, StudyPhase.Recall, false, false, false, true, false, false),
+                "Unaided observation is required first.");
+            Check(GestureInference.Eligible(config, StudyPhase.Recall, false, false, true, true, false, false),
+                "Eligible assisted recall can request AI.");
+            Check(protocol.Phase == StudyPhase.Training && protocol.configuration.condition == "assisted", "Assisted run starts in training.");
+            Reject(() => GestureInference.Prepare(null), "Analysis requires a frozen attempt.");
+            Check(!GestureInference.Valid(new InferenceEnvelope { requested_model = "chat-latest",
+                result = new InferenceResult { status = "predicted", intent_id = 23 } }), "Out-of-catalog prediction rejected.");
+            Check(GestureInference.Valid(new InferenceEnvelope { requested_model = "chat-latest",
+                result = new InferenceResult { status = "insufficient_evidence", intent_id = 0 } }), "Abstention accepted.");
         }
 
         static void CheckProtocol()

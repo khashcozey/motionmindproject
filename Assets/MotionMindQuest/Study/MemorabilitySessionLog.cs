@@ -89,7 +89,7 @@ namespace MotionMind.Study
             var manifest = new Manifest {
                 sessionId = sessionId, startedUtc = DateTime.UtcNow.ToString("O", Invariant),
                 unityVersion = Application.unityVersion, applicationVersion = Application.version,
-                device = "Quest 3 via Windows Quest Link / video passthrough",
+                device = SystemInfo.deviceModel + " / " + Application.platform,
                 responseMethod = "Researcher-triggered animations (Wizard of Oz)", paperDoi = "10.1109/TVCG.2026.3678203",
                 materialsSha256 = materials?.sha256 ?? "", materialsProvenance = materials?.provenance ?? "Missing; pilot placeholders only",
                 orderMethod = "Seeded Fisher-Yates; independently shuffled learning and recall orders per block",
@@ -97,7 +97,7 @@ namespace MotionMind.Study
                 configuration = protocol.configuration, blocks = protocol.blocks,
                 deviations = new[] { "Quest 3 video passthrough replaces HoloLens 2 optical see-through",
                     "Within-block randomization and tutorial presentation require confirmation with the authors",
-                    "No automated gesture recognizer or automatic correctness scoring" }
+                    protocol.configuration.condition == "assisted" ? "Researcher-triggered semantic AI assistance; no automatic correctness scoring" : "No automated gesture recognizer or automatic correctness scoring" }
             };
             File.WriteAllText(Path.Combine(directory, "session.json"), JsonUtility.ToJson(manifest, true), new UTF8Encoding(false));
             if (materials?.originalBytes != null)

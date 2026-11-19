@@ -72,7 +72,6 @@ namespace MotionMind.Editor
             foreach (var canvas in UnityEngine.Object.FindObjectsOfType<Canvas>(true))
                 if (canvas.renderMode != RenderMode.ScreenSpaceOverlay) canvas.worldCamera = camera;
             var passthrough = rigObject.AddComponent<OVRPassthroughLayer>();
-            passthrough.overlayType = OVROverlay.OverlayType.Underlay;
             passthrough.textureOpacity = 1;
             var status = oldCamera.GetComponent<QuestSessionStatus>();
             status.requiresHeadset = true;

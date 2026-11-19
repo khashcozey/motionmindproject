@@ -1,0 +1,90 @@
+[
+  {
+    "id": 1,
+    "name": "Move yellow cube to the right side of purple capsule"
+  },
+  {
+    "id": 2,
+    "name": "Move yellow cube to the left side of blue cylinder"
+  },
+  {
+    "id": 3,
+    "name": "Move yellow cube up"
+  },
+  {
+    "id": 4,
+    "name": "Move yellow cube down"
+  },
+  {
+    "id": 5,
+    "name": "Move yellow cube towards yourself"
+  },
+  {
+    "id": 6,
+    "name": "Move yellow cube away from yourself"
+  },
+  {
+    "id": 7,
+    "name": "Roll yellow cube clockwise"
+  },
+  {
+    "id": 8,
+    "name": "Roll yellow cube counter clockwise"
+  },
+  {
+    "id": 9,
+    "name": "Yaw yellow cube to left"
+  },
+  {
+    "id": 10,
+    "name": "Yaw yellow cube to right"
+  },
+  {
+    "id": 11,
+    "name": "Pitch yellow cube up"
+  },
+  {
+    "id": 12,
+    "name": "Pitch yellow cube down"
+  },
+  {
+    "id": 13,
+    "name": "Enlarge yellow cube"
+  },
+  {
+    "id": 14,
+    "name": "Shrink yellow cube"
+  },
+  {
+    "id": 15,
+    "name": "Create object"
+  },
+  {
+    "id": 16,
+    "name": "Destroy yellow cube"
+  },
+  {
+    "id": 17,
+    "name": "Select yellow cube"
+  },
+  {
+    "id": 18,
+    "name": "Select both yellow cube and green sphere"
+  },
+  {
+    "id": 19,
+    "name": "Destroy both yellow cube and green sphere"
+  },
+  {
+    "id": 20,
+    "name": "Create two objects at the same time"
+  },
+  {
+    "id": 21,
+    "name": "Enlarge both yellow cube and green sphere"
+  },
+  {
+    "id": 22,
+    "name": "Shrink both yellow cube and green sphere"
+  }
+]

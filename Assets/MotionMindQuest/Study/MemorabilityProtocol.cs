@@ -16,6 +16,12 @@ namespace MotionMind.Study
         public double drawingSeconds = 300;
         public string materialsManifest = "";
         public string recordingReference = "";
+        public string pairId = "UNASSIGNED", runId = "UNASSIGNED";
+        public int runOrdinal = 1;
+        public string condition = "baseline", assignedConditionOrder = "baseline-first";
+        public bool approvedExternalProcessing;
+        public int captureSeconds = 8, captureFps = 8, captureWidth = 640, captureHeight = 480, submittedFrameCap = 20;
+        public string referencePolicy = "none";
     }
 
     [Serializable]
@@ -50,10 +56,26 @@ namespace MotionMind.Study
             if (double.IsNaN(config.drawingSeconds) || double.IsInfinity(config.drawingSeconds) || config.drawingSeconds < 0
                 || (!config.pilot && config.drawingSeconds != 300))
                 throw new ArgumentException("Measured sessions require a 300-second drawing interval.");
+            if (config.condition != "baseline" && config.condition != "assisted") throw new ArgumentException("Choose a valid condition.");
+            if (config.runOrdinal < 1 || config.runOrdinal > 2 || string.IsNullOrWhiteSpace(config.pairId) || string.IsNullOrWhiteSpace(config.runId))
+                throw new ArgumentException("Pair ID, run ID, and run ordinal are required.");
+            if (config.assignedConditionOrder != "baseline-first" && config.assignedConditionOrder != "assisted-first")
+                throw new ArgumentException("Record the assigned condition order.");
+            if ((config.runOrdinal == 1) != (config.condition == (config.assignedConditionOrder == "baseline-first" ? "baseline" : "assisted")))
+                throw new ArgumentException("Condition and run ordinal conflict with assigned order.");
+            if (config.condition == "assisted" && !config.approvedExternalProcessing)
+                throw new ArgumentException("Confirm approved recording and external processing before assisted sessions.");
+            if (config.referencePolicy != "none") throw new ArgumentException("Only semantic recognition without reference gestures is implemented.");
             configuration = new StudyConfiguration {
                 participantId = config.participantId.Trim(), group = config.group, seed = config.seed,
                 pilot = config.pilot, drawingSeconds = config.drawingSeconds,
-                materialsManifest = config.materialsManifest, recordingReference = config.recordingReference
+                materialsManifest = config.materialsManifest, recordingReference = config.recordingReference,
+                pairId = config.pairId, runId = config.runId, runOrdinal = config.runOrdinal,
+                condition = config.condition, assignedConditionOrder = config.assignedConditionOrder,
+                approvedExternalProcessing = config.approvedExternalProcessing,
+                captureSeconds = config.captureSeconds, captureFps = config.captureFps,
+                captureWidth = config.captureWidth, captureHeight = config.captureHeight,
+                submittedFrameCap = config.submittedFrameCap, referencePolicy = config.referencePolicy
             };
             // Table II: each condition occupies each block position once.
             GestureSource[][] groups = {

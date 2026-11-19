@@ -1,6 +1,7 @@
 {
   "dependencies": {
-    "com.meta.xr.sdk.core": "74.0.2",
+    "com.meta.xr.sdk.core": "209.0.0",
+    "com.meta.xr.mrutilitykit": "209.0.0",
     "com.unity.inputsystem": "1.20.0",
     "com.unity.multiplayer.center": "1.0.1",
     "com.unity.test-framework": "1.6.0",

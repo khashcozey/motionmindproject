@@ -13,6 +13,43 @@ namespace MotionMind.Editor
     {
         public const string ScenePath = "Assets/Scenes/QuestMemorabilityStudy.unity";
 
+        [MenuItem("Tools/MotionMind/Configure Quest Camera Access")]
+        public static void ConfigureQuestCameraAccess()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+                throw new InvalidOperationException("Stop Play before configuring Quest camera access.");
+            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+
+            var config = OVRProjectConfig.CachedProjectConfig;
+            if (config == null) throw new InvalidOperationException("Wait for Meta XR to finish importing, then retry.");
+            config.insightPassthroughSupport = OVRProjectConfig.FeatureSupport.Supported;
+            config.isPassthroughCameraAccessEnabled = true;
+            OVRProjectConfig.CommitProjectConfig(config);
+
+            EditorSceneManager.OpenScene(ScenePath);
+            var manager = UnityEngine.Object.FindFirstObjectByType<OVRManager>();
+            if (manager == null) throw new InvalidOperationException("The study scene's Quest camera rig is missing.");
+            var serializedManager = new SerializedObject(manager);
+            var permission = serializedManager.FindProperty("requestPassthroughCameraAccessPermissionOnStartup");
+            if (permission == null) throw new InvalidOperationException("The installed Meta Core SDK lacks camera permission support.");
+            permission.boolValue = true;
+            serializedManager.ApplyModifiedPropertiesWithoutUndo();
+            PrefabUtility.RecordPrefabInstancePropertyModifications(manager);
+            EditorSceneManager.SaveScene(manager.gameObject.scene);
+            AssetDatabase.SaveAssets();
+
+            // Capture is still created only when an assisted run starts; baseline runs do not acquire frames.
+            Debug.Log("MOTIONMIND_MRUK_CONFIGURED: " + typeof(Meta.XR.PassthroughCameraAccess).FullName +
+                " installed; project camera capability and study permission request enabled. Verify raw frames over Link separately.");
+        }
+
+        public static void ConfigureQuestCameraAccessAndCheck()
+        {
+            ConfigureQuestCameraAccess();
+            MemorabilityStudyChecks.Run();
+            QuestManipulationChecks.Run();
+        }
+
         [MenuItem("Tools/MotionMind/Create Memorability Study Scene")]
         public static void CreateScene()
         {
