@@ -21,10 +21,20 @@ namespace MotionMind.Study
         public string Error { get; private set; }
         public bool ResponseRecorded { get; private set; }
         public GestureEvaluation? Evaluation { get; private set; }
+        public bool GestureCreated { get; private set; }
+        public bool NoGestureCreated { get; private set; }
+        public bool GesturePerformed { get; private set; }
+        public bool CanChooseObjectResponse => Protocol != null && (Protocol.Phase == StudyPhase.Recall ? Evaluation != null :
+            Protocol.Phase == StudyPhase.Training && Protocol.Source == GestureSource.UD ? GestureCreated || NoGestureCreated : GesturePerformed);
+        public bool CanExecuteObjectAction => CanChooseObjectResponse && !NoGestureCreated && Evaluation != GestureEvaluation.NoGesture;
+        public string AttemptStatus => Protocol == null ? "" : Protocol.Phase == StudyPhase.Training && Protocol.Source == GestureSource.UD ?
+            NoGestureCreated ? "not_created" : GestureCreated ? "created" : "" : Protocol.Phase == StudyPhase.Recall ?
+            Evaluation == null ? "" : Evaluation == GestureEvaluation.NoGesture ? "not_attempted" : "attempted" : GesturePerformed ? "performed" : "";
         public int ExecutedIntentId { get; private set; }
         public bool AnimationPending { get; private set; }
+        public bool CanResetObjects => Protocol != null && Protocol.HasTrial && !Protocol.Paused && AnimationPending && AnimationFinished;
         public bool CanAdvanceTrial => Protocol != null && Protocol.HasTrial && !Protocol.Paused && ResponseRecorded && AnimationFinished;
-        public bool CanManualRespond => Protocol != null && Protocol.CanRecordResponse && !ResponseRecorded && !PredictedApplied && HeadTracked &&
+        public bool CanManualRespond => Protocol != null && Protocol.CanRecordResponse && !ResponseRecorded && !PredictedApplied && !AnimationPending && HeadTracked &&
             !(Protocol.configuration.condition == "assisted" && Protocol.Phase == StudyPhase.Recall && UnaidedObservation == null) &&
             !(Protocol.configuration.condition == "assisted" && Protocol.Phase == StudyPhase.Recall && AiState == "analyzing");
         public GestureCapture Capture { get; private set; } = new GestureCapture();
@@ -195,13 +205,72 @@ namespace MotionMind.Study
         {
             Act(() => {
                 RequireSession();
-                if (!CanManualRespond || Evaluation != null || PredictedApplied)
+                if (!CanManualRespond || Protocol.Phase != StudyPhase.Recall || Evaluation != null || PredictedApplied)
                     throw new InvalidOperationException("This trial is not ready for gesture evaluation or is already evaluated.");
-                if (evaluation == GestureEvaluation.NoGesture && Protocol.Phase != StudyPhase.Recall)
-                    throw new InvalidOperationException("Training and reinforcement require a performed gesture.");
                 Evaluation = evaluation;
                 Log.Append("gesture_evaluated", Protocol, Now, evaluation.ToString());
                 Log.AppendWoZ("gesture_evaluated", Protocol, Now, evaluation, 0);
+            });
+        }
+
+        public void RecordGesturePerformed()
+        {
+            Act(() => {
+                RequireSession();
+                if (!CanManualRespond || Protocol.Phase == StudyPhase.Recall ||
+                    (Protocol.Phase == StudyPhase.Training && Protocol.Source == GestureSource.UD) || GesturePerformed)
+                    throw new InvalidOperationException("Gesture performance is available once in ED/XD training or reinforcement.");
+                GesturePerformed = true;
+                Log.Append("gesture_performed", Protocol, Now);
+                Log.AppendWoZ("gesture_performed", Protocol, Now, null, 0, AttemptStatus);
+            });
+        }
+
+        public void MarkGestureCreated()
+        {
+            Act(() => {
+                RequireSession();
+                if (!CanManualRespond || Protocol.Phase != StudyPhase.Training || Protocol.Source != GestureSource.UD ||
+                    GestureCreated || NoGestureCreated) throw new InvalidOperationException("UD gesture creation is not available.");
+                GestureCreated = true;
+                Log.Append("gesture_created", Protocol, Now);
+                Log.AppendWoZ("gesture_created", Protocol, Now, null, 0, AttemptStatus);
+            });
+        }
+
+        public void RedefineGesture()
+        {
+            Act(() => {
+                RequireSession();
+                if (!CanManualRespond || Protocol.Phase != StudyPhase.Training || Protocol.Source != GestureSource.UD || !GestureCreated)
+                    throw new InvalidOperationException("Create a UD gesture before redefining it.");
+                GestureCreated = false;
+                Log.Append("gesture_redefined", Protocol, Now);
+                Log.AppendWoZ("gesture_redefined", Protocol, Now, null, 0, "redefinition_pending");
+            });
+        }
+
+        public void MarkNoGestureCreated()
+        {
+            Act(() => {
+                RequireSession();
+                if (!CanManualRespond || Protocol.Phase != StudyPhase.Training || Protocol.Source != GestureSource.UD ||
+                    GestureCreated || NoGestureCreated) throw new InvalidOperationException("UD no-gesture outcome is not available.");
+                NoGestureCreated = true;
+                Log.Append("no_gesture_created", Protocol, Now);
+                Log.AppendWoZ("no_gesture_created", Protocol, Now, null, 0, AttemptStatus);
+            });
+        }
+
+        public void DemonstrateObjectAnimation()
+        {
+            Act(() => {
+                RequireSession();
+                if (!CanManualRespond || Protocol.Phase != StudyPhase.Training || Protocol.Source != GestureSource.UD ||
+                    NoGestureCreated) throw new InvalidOperationException("Demonstration is available during UD gesture creation.");
+                ExecuteIntent(Protocol.ReferentId);
+                Log.Append("object_demonstration", Protocol, Now, Protocol.ReferentId.ToString());
+                Log.AppendWoZ("object_demonstration", Protocol, Now, null, Protocol.ReferentId, "demonstration");
             });
         }
 
@@ -209,15 +278,15 @@ namespace MotionMind.Study
         {
             Act(() => {
                 RequireSession();
-                if (!CanManualRespond || Evaluation == null || Evaluation == GestureEvaluation.NoGesture || PredictedApplied)
-                    throw new InvalidOperationException("Evaluate an attempted gesture before choosing one object response.");
+                if (!CanManualRespond || !CanExecuteObjectAction || PredictedApplied)
+                    throw new InvalidOperationException("Record the phase-appropriate gesture before choosing one object response.");
                 if (intentId < 1 || intentId > StudyReferents.Prompts.Length) throw new ArgumentOutOfRangeException(nameof(intentId));
                 ExecuteIntent(intentId);
                 ExecutedIntentId = intentId;
                 ResponseRecorded = true;
                 Log.Append("response_performed", Protocol, Now);
                 Log.Append("animation_command", Protocol, Now, intentId.ToString());
-                Log.AppendWoZ("action_executed", Protocol, Now, Evaluation, intentId);
+                Log.AppendWoZ("action_executed", Protocol, Now, Evaluation, intentId, AttemptStatus);
             });
         }
 
@@ -225,11 +294,11 @@ namespace MotionMind.Study
         {
             Act(() => {
                 RequireSession();
-                if (!CanManualRespond || Evaluation == null || PredictedApplied)
-                    throw new InvalidOperationException("Evaluate the gesture before recording no object response.");
+                if (!CanManualRespond || !CanChooseObjectResponse || PredictedApplied)
+                    throw new InvalidOperationException("Record the phase-appropriate gesture before recording no object response.");
                 ResponseRecorded = true;
-                Log.Append(Evaluation == GestureEvaluation.NoGesture ? "response_not_attempted" : "response_without_animation", Protocol, Now);
-                Log.AppendWoZ("no_object_response", Protocol, Now, Evaluation, 0);
+                Log.Append(Evaluation == GestureEvaluation.NoGesture || NoGestureCreated ? "response_not_attempted" : "response_without_animation", Protocol, Now);
+                Log.AppendWoZ("no_object_response", Protocol, Now, Evaluation, 0, AttemptStatus);
             });
         }
 
@@ -237,7 +306,7 @@ namespace MotionMind.Study
         {
             Act(() => {
                 RequireSession();
-                if (!Protocol.HasTrial || Protocol.Paused || !AnimationFinished)
+                if (!CanResetObjects)
                     throw new InvalidOperationException("Wait for the object animation to finish before resetting.");
                 ResetStimulus();
                 Log.AppendWoZ("objects_reset", Protocol, Now, Evaluation, ExecutedIntentId);
@@ -247,8 +316,11 @@ namespace MotionMind.Study
         // Kept for existing scripted pilot checks; the operator uses explicit evaluation and response controls.
         public void RecordResponse(bool performed)
         {
-            RecordEvaluation(performed ? GestureEvaluation.Correct : GestureEvaluation.NoGesture);
-            if (Evaluation == null) return;
+            if (Protocol.Phase == StudyPhase.Recall) RecordEvaluation(performed ? GestureEvaluation.Correct : GestureEvaluation.NoGesture);
+            else if (Protocol.Phase == StudyPhase.Training && Protocol.Source == GestureSource.UD) {
+                if (performed) MarkGestureCreated(); else MarkNoGestureCreated();
+            } else if (performed) RecordGesturePerformed();
+            if (!CanChooseObjectResponse) return;
             if (performed) ExecuteManualAction(Protocol.ReferentId);
             else NoObjectResponse();
         }
@@ -396,7 +468,7 @@ namespace MotionMind.Study
                 Log.Append("advance_requested", Protocol, Now);
                 if (Protocol.HasTrial) {
                     if (!CanAdvanceTrial) throw new InvalidOperationException("Record an evaluation and response, then wait for the object animation before advancing.");
-                    Log.AppendWoZ("trial_completed", Protocol, Now, Evaluation, ExecutedIntentId);
+                Log.AppendWoZ("trial_completed", Protocol, Now, Evaluation, ExecutedIntentId, AttemptStatus);
                     Protocol.CompleteResponse(Now);
                 }
                 else {
@@ -441,6 +513,7 @@ namespace MotionMind.Study
             CancelAi();
             ResponseRecorded = false;
             Evaluation = null;
+            GestureCreated = NoGestureCreated = GesturePerformed = false;
             ExecutedIntentId = 0;
             AnimationPending = false;
             UnaidedObservation = null;

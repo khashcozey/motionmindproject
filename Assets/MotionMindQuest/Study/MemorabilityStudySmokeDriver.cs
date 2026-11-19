@@ -55,10 +55,25 @@ namespace MotionMind.Study
             var protocol = controller.Protocol;
             int count = 0;
             int specialRecall = 0;
+            bool checkedUdCreation = false;
             while (protocol.Phase != StudyPhase.Completed) {
                 if (protocol.HasTrial) {
                     Check(controller.promptLabel.text == StudyReferents.Prompts[protocol.ReferentId - 1], "Participant prompt must match the live protocol referent.");
                     if (protocol.Phase == StudyPhase.Training && protocol.Source != GestureSource.UD) controller.ConfirmPilotTutorial();
+                    if (protocol.Phase == StudyPhase.Training && protocol.Source == GestureSource.UD && !checkedUdCreation) {
+                        int before = protocol.Responses;
+                        controller.DemonstrateObjectAnimation();
+                        Check(!controller.ResponseRecorded && protocol.Responses == before, "Demonstration must not count as a participant response.");
+                        double demoStart = controller.Now;
+                        while (!controller.CanResetObjects && controller.Now - demoStart < 5) yield return null;
+                        Check(controller.CanResetObjects, "Demonstration must finish before reset.");
+                        controller.ResetObjects();
+                        controller.MarkGestureCreated();
+                        controller.RedefineGesture();
+                        Check(!controller.GestureCreated && !controller.ResponseRecorded && protocol.Responses == before,
+                            "Redefinition must require a new creation and must not count a response.");
+                        checkedUdCreation = true;
+                    }
                     bool creation = protocol.ReferentId == 15 || protocol.ReferentId == 20;
                     if (creation) Check(!controller.cube.GetComponent<Renderer>().enabled, "Creation trials must start without the cube.");
                     if (protocol.Phase == StudyPhase.Recall && specialRecall < 2) {
@@ -96,6 +111,7 @@ namespace MotionMind.Study
                 yield return null;
             }
             Check(count == 198 && protocol.Responses == 198, "Real scene/controller must complete exactly 198 opportunities.");
+            Check(checkedUdCreation, "UD creation path must be exercised.");
             var events = File.ReadAllLines(Path.Combine(controller.Log.directory, "events.csv"));
             Check(events.Count(line => line.Contains("\"response_performed\"")) == 197, "Performed response markers must reach disk for animated responses.");
             var woz = File.ReadAllLines(Path.Combine(controller.Log.directory, "woz-events.csv"));
@@ -103,6 +119,9 @@ namespace MotionMind.Study
                 "Alternative action and independent incorrect evaluation must reach the WoZ log.");
             Check(woz.Any(line => line.Contains("\"NoGesture\"") && line.Contains("\"no_object_response\"")),
                 "No gesture and no response must reach the WoZ log.");
+            Check(woz.Count(line => line.Contains("\"object_demonstration\"")) == 1 &&
+                woz.Count(line => line.Contains("\"gesture_redefined\"")) == 1,
+                "Demonstration and redefinition must have separate events.");
             Check(events.Count(line => line.Contains("\"session_completed\"")) == 1, "Session completion must be recorded exactly once.");
             Check(events.Count(line => line.Contains("\"pilot_tutorial_placeholder\"")) == 44, "Both 22-item assigned gesture sets must explicitly log their pilot placeholders.");
             Check(File.ReadAllLines(Path.Combine(controller.Log.directory, "recall-coding.csv")).Length == 67, "All 66 recall coding rows must be exported.");
