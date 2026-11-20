@@ -52,6 +52,17 @@ namespace MotionMind.Study
             controller.SessionOutputRoot = Path.Combine(Path.GetDirectoryName(Application.dataPath), "Library", "MemorabilityPlayChecks");
             controller.Begin(new StudyConfiguration { participantId = "AUTOMATED_PILOT", pairId = "AUTOMATED_PAIR", runId = "AUTOMATED_RUN", seed = 17, pilot = true, drawingSeconds = 0 });
             Check(controller.Protocol != null && controller.Error == null, "Automated pilot must start and create its isolated records.");
+            var stimulusAnchor = controller.cube.transform.parent.parent;
+            Check(stimulusAnchor.name == "World-fixed study stimuli" && !stimulusAnchor.IsChildOf(Camera.main.transform),
+                "3D stimuli must be room-fixed rather than parented to the moving head camera.");
+            Check(controller.cube.GetComponent<MeshFilter>()?.sharedMesh != null &&
+                controller.sphere.GetComponent<MeshFilter>()?.sharedMesh != null &&
+                GameObject.Find("Cylinder").GetComponent<MeshFilter>()?.sharedMesh != null &&
+                GameObject.Find("Capsule").GetComponent<MeshFilter>()?.sharedMesh != null,
+                "All study referents must remain 3D meshes.");
+            Check(controller.cube.GetComponent<Renderer>().bounds.size.x > 0.12f &&
+                controller.cube.GetComponent<Renderer>().bounds.size.x < 0.3f,
+                "The main cube should be visible at a comfortable physical scale.");
             var protocol = controller.Protocol;
             int count = 0;
             int specialRecall = 0;

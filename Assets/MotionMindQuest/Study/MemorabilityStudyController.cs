@@ -64,6 +64,8 @@ namespace MotionMind.Study
         }
 
         GestureMaterials materials;
+        Transform worldStimuli;
+        Vector3 initialCubeScale, initialSphereScale;
         VideoPlayer video;
         RenderTexture videoTexture;
         bool preparingVideo, fatalLoggingError, ending, drawingAlarmPlayed;
@@ -99,6 +101,8 @@ namespace MotionMind.Study
         void Awake()
         {
             StudyControlInput.Reset();
+            initialCubeScale = cube.transform.localScale;
+            initialSphereScale = sphere.transform.localScale;
             video = gameObject.AddComponent<VideoPlayer>();
             video.playOnAwake = false;
             video.isLooping = false;
@@ -163,6 +167,7 @@ namespace MotionMind.Study
                 var log = new MemorabilitySessionLog(protocol, materials, Now, SessionOutputRoot);
                 Protocol = protocol;
                 Log = log;
+                PlaceWorldStimuli();
                 Capture.BufferSeconds = configuration.captureSeconds;
                 Capture.FrameRate = configuration.captureFps;
                 Capture.Width = configuration.captureWidth;
@@ -170,6 +175,35 @@ namespace MotionMind.Study
                 if (configuration.condition == "assisted") Capture.UseQuest(this);
                 EnterState();
             });
+        }
+
+        void PlaceWorldStimuli()
+        {
+            // The inherited scene places its real 3D meshes under the head camera at z=10.
+            // Anchor their parent transforms once, so head motion never drags the stimuli.
+            var head = Camera.main;
+            if (head == null) throw new InvalidOperationException("The tracked study camera is missing.");
+            var forward = Vector3.ProjectOnPlane(head.transform.forward, Vector3.up).normalized;
+            if (forward.sqrMagnitude < 0.01f) forward = Vector3.forward;
+            worldStimuli = new GameObject("World-fixed study stimuli").transform;
+            worldStimuli.position = head.transform.position + forward * 1.8f - Vector3.up * 0.12f;
+            worldStimuli.rotation = Quaternion.LookRotation(forward, Vector3.up);
+            worldStimuli.localScale = Vector3.one * 0.2f;
+
+            Place(cube.transform.parent, "CubeParent", new Vector3(1.2f, 0, 0), 1.5f);
+            Place(sphere.transform.parent, "SphereParent", new Vector3(-1.2f, 0, 0), 1.4f);
+            Place(GameObject.Find("Cylinder")?.transform, "Cylinder", new Vector3(-2.8f, 0, 0), 0.7f);
+            Place(GameObject.Find("CapsuleParent")?.transform, "CapsuleParent", new Vector3(2.8f, 0, 0), 1.1f);
+        }
+
+        void Place(Transform target, string expectedName, Vector3 position, float scale)
+        {
+            if (target == null || target.name != expectedName || target.GetComponentInChildren<MeshFilter>() == null)
+                throw new InvalidOperationException("Missing 3D study stimulus: " + expectedName);
+            target.SetParent(worldStimuli, false);
+            target.localPosition = position;
+            target.localRotation = Quaternion.identity;
+            target.localScale = Vector3.one * scale;
         }
 
         public void PlayTutorial()
@@ -537,6 +571,8 @@ namespace MotionMind.Study
             foreach (var trigger in StudyReferents.SphereTriggers) sphere.ResetTrigger(trigger);
             cube.SetTrigger("BackToIdle");
             sphere.SetTrigger("BackSphereIdle");
+            cube.transform.localScale = initialCubeScale;
+            sphere.transform.localScale = initialSphereScale;
             cube.GetComponent<Renderer>().enabled = !(Protocol.HasTrial && (Protocol.ReferentId == 15 || Protocol.ReferentId == 20));
             sphere.GetComponent<Renderer>().enabled = !(Protocol.HasTrial && Protocol.ReferentId == 20);
         }
