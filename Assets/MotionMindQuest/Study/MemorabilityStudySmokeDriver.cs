@@ -52,20 +52,100 @@ namespace MotionMind.Study
             controller.SessionOutputRoot = Path.Combine(Path.GetDirectoryName(Application.dataPath), "Library", "MemorabilityPlayChecks");
             controller.Begin(new StudyConfiguration { participantId = "AUTOMATED_PILOT", pairId = "AUTOMATED_PAIR", runId = "AUTOMATED_RUN", seed = 17, pilot = true, drawingSeconds = 0 });
             Check(controller.Protocol != null && controller.Error == null, "Automated pilot must start and create its isolated records.");
+            var stimulusAnchor = controller.cube.transform.parent.parent;
+            Check(stimulusAnchor.name == "World-fixed study stimuli" && !stimulusAnchor.IsChildOf(Camera.main.transform),
+                "3D stimuli must be room-fixed rather than parented to the moving head camera.");
+            Check(controller.cube.GetComponent<MeshFilter>()?.sharedMesh != null &&
+                controller.sphere.GetComponent<MeshFilter>()?.sharedMesh != null &&
+                GameObject.Find("Cylinder").GetComponent<MeshFilter>()?.sharedMesh != null &&
+                GameObject.Find("Capsule").GetComponent<MeshFilter>()?.sharedMesh != null,
+                "All study referents must remain 3D meshes.");
+            Check(controller.cube.GetComponent<Renderer>().bounds.size.x > 0.12f &&
+                controller.cube.GetComponent<Renderer>().bounds.size.x < 0.3f,
+                "The main cube should be visible at a comfortable physical scale.");
+            var cube = controller.cube;
+            var cubeRenderer = cube.GetComponent<Renderer>();
+            var markers = new[] { GameObject.Find("Cylinder").GetComponent<Renderer>(),
+                GameObject.Find("Capsule").GetComponent<Renderer>(), controller.sphere.GetComponent<Renderer>() };
+            for (int side = 0; side < 2; side++) {
+                var clip = cube.runtimeAnimatorController.animationClips.First(item => item.name == StudyReferents.CubeClipNames[side]);
+                for (int frame = 0; frame <= 60; frame++) {
+                    clip.SampleAnimation(cube.gameObject, clip.length * frame / 60);
+                    Check(markers.All(marker => !cubeRenderer.bounds.Intersects(marker.bounds)),
+                        "Side movement must clear the other objects throughout the animation.");
+                }
+                float offset = Vector3.Dot(cube.transform.position - markers[1 - side].transform.position, stimulusAnchor.right);
+                Check(side == 0 ? offset > 0 : offset < 0, "Cube must end beyond the named reference object.");
+            }
+            cube.transform.localPosition = Vector3.zero;
+            var anchoredPosition = cube.transform.position;
+            var instructionCanvas = controller.promptLabel.canvas;
+            Check(instructionCanvas.renderMode == RenderMode.WorldSpace && controller.phaseLabel.canvas == instructionCanvas &&
+                instructionCanvas.transform.IsChildOf(stimulusAnchor), "Both instructions must use the room-fixed canvas.");
+            var instructionPosition = instructionCanvas.transform.position;
+            var instructionRotation = instructionCanvas.transform.rotation;
+            var camera = Camera.main.transform;
+            var initialHeadPosition = camera.localPosition;
+            var initialHeadRotation = camera.localRotation;
+            camera.localPosition += Vector3.right * 0.2f;
+            camera.localRotation *= Quaternion.Euler(10, 30, 0);
+            Check(cube.transform.position == anchoredPosition, "Head translation must not drag the study objects.");
+            Check(instructionCanvas.transform.position == instructionPosition && instructionCanvas.transform.rotation == instructionRotation,
+                "Moving or turning the headset must not move or turn the instructions.");
+            camera.localPosition = initialHeadPosition;
+            camera.localRotation = initialHeadRotation;
             var protocol = controller.Protocol;
             int count = 0;
+            int specialRecall = 0;
+            bool checkedUdCreation = false;
             while (protocol.Phase != StudyPhase.Completed) {
                 if (protocol.HasTrial) {
-                    Check(controller.promptLabel.text == StudyReferents.Prompts[protocol.ReferentId - 1], "Participant prompt must match the live protocol referent.");
+                    Check(controller.promptLabel.text == StudyReferents.DisplayPrompt(protocol.ReferentId), "Participant prompt must match the live protocol referent.");
                     if (protocol.Phase == StudyPhase.Training && protocol.Source != GestureSource.UD) controller.ConfirmPilotTutorial();
+                    if (protocol.Phase == StudyPhase.Training && protocol.Source == GestureSource.UD && !checkedUdCreation) {
+                        int before = protocol.Responses;
+                        controller.DemonstrateObjectAnimation();
+                        Check(!controller.ResponseRecorded && protocol.Responses == before, "Demonstration must not count as a participant response.");
+                        double demoStart = controller.Now;
+                        while (!controller.CanResetObjects && controller.Now - demoStart < 5) yield return null;
+                        Check(controller.CanResetObjects, "Demonstration must finish before reset.");
+                        controller.ResetObjects();
+                        controller.MarkGestureCreated();
+                        controller.RedefineGesture();
+                        Check(!controller.GestureCreated && !controller.ResponseRecorded && protocol.Responses == before,
+                            "Redefinition must require a new creation and must not count a response.");
+                        checkedUdCreation = true;
+                    }
                     bool creation = protocol.ReferentId == 15 || protocol.ReferentId == 20;
                     if (creation) Check(!controller.cube.GetComponent<Renderer>().enabled, "Creation trials must start without the cube.");
-                    controller.RecordResponse(true);
+                    if (protocol.Phase == StudyPhase.Recall && specialRecall < 2) {
+                        if (specialRecall == 0) {
+                            int alternative = protocol.ReferentId == 22 ? 1 : protocol.ReferentId + 1;
+                            controller.RecordEvaluation(GestureEvaluation.Incorrect);
+                            Check(!controller.ResponseRecorded, "Evaluation must not execute or finish the trial.");
+                            controller.ExecuteManualAction(alternative);
+                            Check(controller.ExecutedIntentId == alternative && controller.ExecutedIntentId != protocol.ReferentId,
+                                "An incorrect gesture can execute an alternative referent.");
+                        } else {
+                            controller.RecordEvaluation(GestureEvaluation.NoGesture);
+                            controller.NoObjectResponse();
+                            Check(controller.ExecutedIntentId == 0 && controller.CanAdvanceTrial,
+                                "No gesture can be logged without animation.");
+                        }
+                        specialRecall++;
+                    } else controller.RecordResponse(true);
                     Check(controller.ResponseRecorded && controller.Error == null, "A gesture response must record successfully before advancing.");
-                    if (creation) Check(controller.cube.GetComponent<Renderer>().enabled, "Create response must make the cube visible.");
-                    if (protocol.ReferentId == 20) Check(controller.sphere.GetComponent<Renderer>().enabled, "Create-both response must make the sphere visible.");
+                    Check(!controller.CanManualRespond, "A completed response must block a second action or evaluation.");
+                    if (controller.ExecutedIntentId != 0)
+                        Check(!controller.CanAdvanceTrial, "Advancement must wait for the object animation.");
+                    if (creation && controller.ExecutedIntentId == protocol.ReferentId)
+                        Check(controller.cube.GetComponent<Renderer>().enabled, "Create response must make the cube visible.");
+                    if (protocol.ReferentId == 20 && controller.ExecutedIntentId == protocol.ReferentId)
+                        Check(controller.sphere.GetComponent<Renderer>().enabled, "Create-both response must make the sphere visible.");
                     count++;
-                    yield return null;
+                    double waitStart = controller.Now;
+                    while (!controller.CanAdvanceTrial && controller.Now - waitStart < 5) yield return null;
+                    Check(controller.CanAdvanceTrial, "Object animation must finish before advancing.");
                     controller.Next();
                 }
                 else controller.Next();
@@ -73,8 +153,17 @@ namespace MotionMind.Study
                 yield return null;
             }
             Check(count == 198 && protocol.Responses == 198, "Real scene/controller must complete exactly 198 opportunities.");
+            Check(checkedUdCreation, "UD creation path must be exercised.");
             var events = File.ReadAllLines(Path.Combine(controller.Log.directory, "events.csv"));
-            Check(events.Count(line => line.Contains("\"response_performed\"")) == 198, "Exactly 198 response markers must reach disk.");
+            Check(events.Count(line => line.Contains("\"response_performed\"")) == 197, "Performed response markers must reach disk for animated responses.");
+            var woz = File.ReadAllLines(Path.Combine(controller.Log.directory, "woz-events.csv"));
+            Check(woz.Any(line => line.Contains("\"Incorrect\"") && line.Contains("\"action_executed\"")),
+                "Alternative action and independent incorrect evaluation must reach the WoZ log.");
+            Check(woz.Any(line => line.Contains("\"NoGesture\"") && line.Contains("\"no_object_response\"")),
+                "No gesture and no response must reach the WoZ log.");
+            Check(woz.Count(line => line.Contains("\"object_demonstration\"")) == 1 &&
+                woz.Count(line => line.Contains("\"gesture_redefined\"")) == 1,
+                "Demonstration and redefinition must have separate events.");
             Check(events.Count(line => line.Contains("\"session_completed\"")) == 1, "Session completion must be recorded exactly once.");
             Check(events.Count(line => line.Contains("\"pilot_tutorial_placeholder\"")) == 44, "Both 22-item assigned gesture sets must explicitly log their pilot placeholders.");
             Check(File.ReadAllLines(Path.Combine(controller.Log.directory, "recall-coding.csv")).Length == 67, "All 66 recall coding rows must be exported.");

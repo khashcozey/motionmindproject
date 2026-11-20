@@ -104,6 +104,8 @@ namespace MotionMind.Study
                 File.WriteAllBytes(Path.Combine(directory, "materials-manifest.json"), materials.originalBytes);
             File.WriteAllText(Path.Combine(directory, "events.csv"),
                 "sequence,session_id,participant_id,pilot,timestamp_utc,elapsed_seconds,block,source,phase,trial_index,referent_id,event,note\n", new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(directory, "woz-events.csv"),
+                "session_id,participant_id,timestamp_utc,elapsed_seconds,block,source,phase,trial_index,event,requested_action_id,gesture_evaluation,attempt_status,executed_action_id\n", new UTF8Encoding(false));
             WriteCodingTemplate(protocol);
             Append("session_started", protocol, now);
         }
@@ -116,6 +118,17 @@ namespace MotionMind.Study
                 protocol.HasTrial ? (protocol.TrialIndex + 1).ToString(Invariant) : "",
                 protocol.HasTrial ? protocol.ReferentId.ToString(Invariant) : "", eventName, note };
             File.AppendAllText(Path.Combine(directory, "events.csv"), Row(fields), new UTF8Encoding(false));
+        }
+
+        public void AppendWoZ(string eventName, MemorabilityProtocol protocol, double now, GestureEvaluation? evaluation, int executedId, string attemptStatus = null)
+        {
+            string[] fields = { sessionId, participant, DateTime.UtcNow.ToString("O", Invariant),
+                (now - startedAt).ToString("F6", Invariant), (protocol.BlockIndex + 1).ToString(Invariant),
+                protocol.Source.ToString(), protocol.Phase.ToString(),
+                (protocol.TrialIndex + 1).ToString(Invariant), eventName, protocol.ReferentId.ToString(Invariant),
+                evaluation?.ToString() ?? "", attemptStatus ?? (evaluation == null ? "" : evaluation == GestureEvaluation.NoGesture ? "not_attempted" : "attempted"),
+                executedId == 0 ? "" : executedId.ToString(Invariant) };
+            File.AppendAllText(Path.Combine(directory, "woz-events.csv"), Row(fields), new UTF8Encoding(false));
         }
 
         void WriteCodingTemplate(MemorabilityProtocol protocol)

@@ -20,6 +20,23 @@ namespace MotionMind.Study
         public MemorabilitySessionLog Log { get; private set; }
         public string Error { get; private set; }
         public bool ResponseRecorded { get; private set; }
+        public GestureEvaluation? Evaluation { get; private set; }
+        public bool GestureCreated { get; private set; }
+        public bool NoGestureCreated { get; private set; }
+        public bool GesturePerformed { get; private set; }
+        public bool CanChooseObjectResponse => Protocol != null && (Protocol.Phase == StudyPhase.Recall ? Evaluation != null :
+            Protocol.Phase == StudyPhase.Training && Protocol.Source == GestureSource.UD ? GestureCreated || NoGestureCreated : GesturePerformed);
+        public bool CanExecuteObjectAction => CanChooseObjectResponse && !NoGestureCreated && Evaluation != GestureEvaluation.NoGesture;
+        public string AttemptStatus => Protocol == null ? "" : Protocol.Phase == StudyPhase.Training && Protocol.Source == GestureSource.UD ?
+            NoGestureCreated ? "not_created" : GestureCreated ? "created" : "" : Protocol.Phase == StudyPhase.Recall ?
+            Evaluation == null ? "" : Evaluation == GestureEvaluation.NoGesture ? "not_attempted" : "attempted" : GesturePerformed ? "performed" : "";
+        public int ExecutedIntentId { get; private set; }
+        public bool AnimationPending { get; private set; }
+        public bool CanResetObjects => Protocol != null && Protocol.HasTrial && !Protocol.Paused && AnimationPending && AnimationFinished;
+        public bool CanAdvanceTrial => Protocol != null && Protocol.HasTrial && !Protocol.Paused && ResponseRecorded && AnimationFinished;
+        public bool CanManualRespond => Protocol != null && Protocol.CanRecordResponse && !ResponseRecorded && !PredictedApplied && !AnimationPending && HeadTracked &&
+            !(Protocol.configuration.condition == "assisted" && Protocol.Phase == StudyPhase.Recall && UnaidedObservation == null) &&
+            !(Protocol.configuration.condition == "assisted" && Protocol.Phase == StudyPhase.Recall && AiState == "analyzing");
         public GestureCapture Capture { get; private set; } = new GestureCapture();
         public string BackendUrl = "http://127.0.0.1:8765";
         public string BackendStatus { get; private set; } = "Not checked";
@@ -47,13 +64,52 @@ namespace MotionMind.Study
         }
 
         GestureMaterials materials;
+        Transform worldStimuli;
+        Vector3 initialCubePosition, initialSpherePosition;
+        Quaternion initialCubeRotation, initialSphereRotation;
+        Vector3 initialCubeScale, initialSphereScale;
+        bool enabledStudyMsaa;
         VideoPlayer video;
         RenderTexture videoTexture;
         bool preparingVideo, fatalLoggingError, ending, drawingAlarmPlayed;
+        double animationStartedAt;
+        double animationMinimumSeconds;
+        bool cubeActionSeen, sphereActionSeen;
+        string cubeActionClip, sphereActionClip;
+        bool AnimationFinished {
+            get {
+                if (!AnimationPending) return true;
+                bool cubeFinished = ActionAnimatorFinished(cube, cubeActionClip, ref cubeActionSeen);
+                bool sphereFinished = ActionAnimatorFinished(sphere, sphereActionClip, ref sphereActionSeen);
+                return Now - animationStartedAt >= animationMinimumSeconds && cubeFinished && sphereFinished;
+            }
+        }
+
+        static bool ActionAnimatorFinished(Animator animator, string expectedClip, ref bool seen)
+        {
+            if (expectedClip == null) return true;
+            if (animator.IsInTransition(0)) return false;
+            var clips = animator.GetCurrentAnimatorClipInfo(0);
+            bool playing = clips.Length > 0 && clips[0].clip != null && clips[0].clip.name == expectedClip;
+            if (playing) {
+                seen = true;
+                return animator.GetCurrentAnimatorStateInfo(0).normalizedTime >= 1f;
+            }
+            return seen;
+        }
+
+        static float ClipLength(Animator animator, string clipName) => clipName == null ? 0f :
+            animator.runtimeAnimatorController.animationClips.First(clip => clip.name == clipName).length;
 
         void Awake()
         {
             StudyControlInput.Reset();
+            initialCubePosition = cube.transform.localPosition;
+            initialSpherePosition = sphere.transform.localPosition;
+            initialCubeRotation = cube.transform.localRotation;
+            initialSphereRotation = sphere.transform.localRotation;
+            initialCubeScale = cube.transform.localScale;
+            initialSphereScale = sphere.transform.localScale;
             video = gameObject.AddComponent<VideoPlayer>();
             video.playOnAwake = false;
             video.isLooping = false;
@@ -73,6 +129,10 @@ namespace MotionMind.Study
         void Update()
         {
             if (Protocol == null || fatalLoggingError) return;
+            if (AnimationPending) {
+                ActionAnimatorFinished(cube, cubeActionClip, ref cubeActionSeen);
+                ActionAnimatorFinished(sphere, sphereActionClip, ref sphereActionSeen);
+            }
             if (Protocol.configuration.condition == "assisted" && Protocol.Phase == StudyPhase.Recall && !Protocol.Paused && !ResponseRecorded) Capture.Update();
             if (Protocol.HasTrial && !Protocol.Paused && !HeadTracked) {
                 Act(() => {
@@ -92,7 +152,6 @@ namespace MotionMind.Study
 #endif
                 });
             }
-            if (StudyControlInput.Pressed(KeyCode.RightArrow)) RecordResponse(true);
             if (StudyControlInput.Pressed(KeyCode.UpArrow)) Next();
         }
 
@@ -115,6 +174,7 @@ namespace MotionMind.Study
                 var log = new MemorabilitySessionLog(protocol, materials, Now, SessionOutputRoot);
                 Protocol = protocol;
                 Log = log;
+                PlaceWorldStimuli();
                 Capture.BufferSeconds = configuration.captureSeconds;
                 Capture.FrameRate = configuration.captureFps;
                 Capture.Width = configuration.captureWidth;
@@ -122,6 +182,82 @@ namespace MotionMind.Study
                 if (configuration.condition == "assisted") Capture.UseQuest(this);
                 EnterState();
             });
+        }
+
+        void PlaceWorldStimuli()
+        {
+            // The inherited scene places its real 3D meshes under the head camera at z=10.
+            // Anchor their parent transforms once, so head motion never drags the stimuli.
+            var head = Camera.main;
+            if (head == null) throw new InvalidOperationException("The tracked study camera is missing.");
+            Vector3 headPosition = head.transform.position;
+            Quaternion headRotation = head.transform.rotation;
+            var rig = head.GetComponentInParent<OVRCameraRig>();
+            var device = InputDevices.GetDeviceAtXRNode(XRNode.Head);
+            if (requiresHeadset && rig != null && rig.trackingSpace != null &&
+                device.TryGetFeatureValue(CommonUsages.devicePosition, out Vector3 trackedPosition) &&
+                device.TryGetFeatureValue(CommonUsages.deviceRotation, out Quaternion trackedRotation)) {
+                headPosition = rig.trackingSpace.TransformPoint(trackedPosition);
+                headRotation = rig.trackingSpace.rotation * trackedRotation;
+            }
+            var forward = Vector3.ProjectOnPlane(headRotation * Vector3.forward, Vector3.up).normalized;
+            if (forward.sqrMagnitude < 0.01f) forward = Vector3.forward;
+            worldStimuli = new GameObject("World-fixed study stimuli").transform;
+            worldStimuli.position = headPosition + forward * 1.8f - Vector3.up * 0.12f;
+            worldStimuli.rotation = Quaternion.LookRotation(forward, Vector3.up);
+            worldStimuli.localScale = Vector3.one * 0.2f;
+
+            Place(cube.transform.parent, "CubeParent", new Vector3(1.2f, 0, 0), 1.5f);
+            Place(sphere.transform.parent, "SphereParent", new Vector3(-1.2f, 0, 0), 1.4f);
+            Place(GameObject.Find("Cylinder")?.transform, "Cylinder", new Vector3(-2.8f, 0, 0), 0.7f);
+            Place(GameObject.Find("CapsuleParent")?.transform, "CapsuleParent", new Vector3(2.8f, 0, 0), 1.1f);
+            PlaceParticipantInstructions(head);
+            if (requiresHeadset && QualitySettings.antiAliasing == 0) {
+                QualitySettings.antiAliasing = 2;
+                enabledStudyMsaa = true;
+            }
+            head.allowMSAA = true;
+        }
+
+        void PlaceParticipantInstructions(Camera head)
+        {
+            var canvas = new GameObject("Room-fixed participant instructions", typeof(RectTransform), typeof(Canvas))
+                .GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.WorldSpace;
+            canvas.worldCamera = head;
+            var panel = (RectTransform)canvas.transform;
+            panel.SetParent(worldStimuli, false);
+            panel.localPosition = new Vector3(0, 2.4f, 0);
+            panel.localScale = Vector3.one * 0.006f;
+            panel.sizeDelta = new Vector2(1000, 230);
+
+            PlaceInstructionLabel(phaseLabel, panel, 45, 52, 40);
+            PlaceInstructionLabel(promptLabel, panel, -64, 150, 34);
+        }
+
+        static void PlaceInstructionLabel(Text label, RectTransform panel, float y, float height, int fontSize)
+        {
+            var rect = label.rectTransform;
+            rect.SetParent(panel, false);
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
+            rect.localRotation = Quaternion.identity;
+            rect.localScale = Vector3.one;
+            rect.anchoredPosition3D = new Vector3(0, y, 0);
+            rect.sizeDelta = new Vector2(panel.sizeDelta.x, height);
+            label.alignment = TextAnchor.UpperCenter;
+            label.resizeTextForBestFit = false;
+            label.fontSize = fontSize;
+            label.raycastTarget = false;
+        }
+
+        void Place(Transform target, string expectedName, Vector3 position, float scale)
+        {
+            if (target == null || target.name != expectedName || target.GetComponentInChildren<MeshFilter>() == null)
+                throw new InvalidOperationException("Missing 3D study stimulus: " + expectedName);
+            target.SetParent(worldStimuli, false);
+            target.localPosition = position;
+            target.localRotation = Quaternion.identity;
+            target.localScale = Vector3.one * scale;
         }
 
         public void PlayTutorial()
@@ -153,37 +289,154 @@ namespace MotionMind.Study
             });
         }
 
-        public void RecordResponse(bool performed)
+        public void RecordEvaluation(GestureEvaluation evaluation)
         {
             Act(() => {
                 RequireSession();
-                if (!HeadTracked) throw new InvalidOperationException("Wear the headset and wait for head tracking before recording a response.");
-                if (Protocol.configuration.condition == "assisted" && Protocol.Phase == StudyPhase.Recall)
-                    throw new InvalidOperationException("Use the assisted recall outcome controls; do not trigger the requested response.");
-                if (!Protocol.CanRecordResponse || ResponseRecorded) throw new InvalidOperationException("This trial is not ready for a response, or its response was already recorded.");
-                if (!performed && Protocol.Phase != StudyPhase.Recall)
-                    throw new InvalidOperationException("Training and reinforcement require a performed gesture. No-attempt responses belong to recall.");
-                Log.Append(performed ? "response_performed" : "response_not_attempted", Protocol, Now);
-                if (performed) {
-                    ExecuteIntent(Protocol.ReferentId);
-                    Log.Append("animation_command", Protocol, Now);
-                }
-                ResponseRecorded = true;
+                if (!CanManualRespond || Protocol.Phase != StudyPhase.Recall || Evaluation != null || PredictedApplied)
+                    throw new InvalidOperationException("This trial is not ready for gesture evaluation or is already evaluated.");
+                Evaluation = evaluation;
+                Log.Append("gesture_evaluated", Protocol, Now, evaluation.ToString());
+                Log.AppendWoZ("gesture_evaluated", Protocol, Now, evaluation, 0);
             });
+        }
+
+        public void RecordGesturePerformed()
+        {
+            Act(() => {
+                RequireSession();
+                if (!CanManualRespond || Protocol.Phase == StudyPhase.Recall ||
+                    (Protocol.Phase == StudyPhase.Training && Protocol.Source == GestureSource.UD) || GesturePerformed)
+                    throw new InvalidOperationException("Gesture performance is available once in ED/XD training or reinforcement.");
+                GesturePerformed = true;
+                Log.Append("gesture_performed", Protocol, Now);
+                Log.AppendWoZ("gesture_performed", Protocol, Now, null, 0, AttemptStatus);
+            });
+        }
+
+        public void MarkGestureCreated()
+        {
+            Act(() => {
+                RequireSession();
+                if (!CanManualRespond || Protocol.Phase != StudyPhase.Training || Protocol.Source != GestureSource.UD ||
+                    GestureCreated || NoGestureCreated) throw new InvalidOperationException("UD gesture creation is not available.");
+                GestureCreated = true;
+                Log.Append("gesture_created", Protocol, Now);
+                Log.AppendWoZ("gesture_created", Protocol, Now, null, 0, AttemptStatus);
+            });
+        }
+
+        public void RedefineGesture()
+        {
+            Act(() => {
+                RequireSession();
+                if (!CanManualRespond || Protocol.Phase != StudyPhase.Training || Protocol.Source != GestureSource.UD || !GestureCreated)
+                    throw new InvalidOperationException("Create a UD gesture before redefining it.");
+                GestureCreated = false;
+                Log.Append("gesture_redefined", Protocol, Now);
+                Log.AppendWoZ("gesture_redefined", Protocol, Now, null, 0, "redefinition_pending");
+            });
+        }
+
+        public void MarkNoGestureCreated()
+        {
+            Act(() => {
+                RequireSession();
+                if (!CanManualRespond || Protocol.Phase != StudyPhase.Training || Protocol.Source != GestureSource.UD ||
+                    GestureCreated || NoGestureCreated) throw new InvalidOperationException("UD no-gesture outcome is not available.");
+                NoGestureCreated = true;
+                Log.Append("no_gesture_created", Protocol, Now);
+                Log.AppendWoZ("no_gesture_created", Protocol, Now, null, 0, AttemptStatus);
+            });
+        }
+
+        public void DemonstrateObjectAnimation()
+        {
+            Act(() => {
+                RequireSession();
+                if (!CanManualRespond || Protocol.Phase != StudyPhase.Training || Protocol.Source != GestureSource.UD ||
+                    NoGestureCreated) throw new InvalidOperationException("Demonstration is available during UD gesture creation.");
+                ExecuteIntent(Protocol.ReferentId);
+                Log.Append("object_demonstration", Protocol, Now, Protocol.ReferentId.ToString());
+                Log.AppendWoZ("object_demonstration", Protocol, Now, null, Protocol.ReferentId, "demonstration");
+            });
+        }
+
+        public void ExecuteManualAction(int intentId)
+        {
+            Act(() => {
+                RequireSession();
+                if (!CanManualRespond || !CanExecuteObjectAction || PredictedApplied)
+                    throw new InvalidOperationException("Record the phase-appropriate gesture before choosing one object response.");
+                if (intentId < 1 || intentId > StudyReferents.Prompts.Length) throw new ArgumentOutOfRangeException(nameof(intentId));
+                ExecuteIntent(intentId);
+                ExecutedIntentId = intentId;
+                ResponseRecorded = true;
+                Log.Append("response_performed", Protocol, Now);
+                Log.Append("animation_command", Protocol, Now, intentId.ToString());
+                Log.AppendWoZ("action_executed", Protocol, Now, Evaluation, intentId, AttemptStatus);
+            });
+        }
+
+        public void NoObjectResponse()
+        {
+            Act(() => {
+                RequireSession();
+                if (!CanManualRespond || !CanChooseObjectResponse || PredictedApplied)
+                    throw new InvalidOperationException("Record the phase-appropriate gesture before recording no object response.");
+                ResponseRecorded = true;
+                Log.Append(Evaluation == GestureEvaluation.NoGesture || NoGestureCreated ? "response_not_attempted" : "response_without_animation", Protocol, Now);
+                Log.AppendWoZ("no_object_response", Protocol, Now, Evaluation, 0, AttemptStatus);
+            });
+        }
+
+        public void ResetObjects()
+        {
+            Act(() => {
+                RequireSession();
+                if (!CanResetObjects)
+                    throw new InvalidOperationException("Wait for the object animation to finish before resetting.");
+                ResetStimulus();
+                Log.AppendWoZ("objects_reset", Protocol, Now, Evaluation, ExecutedIntentId);
+            });
+        }
+
+        // Kept for existing scripted pilot checks; the operator uses explicit evaluation and response controls.
+        public void RecordResponse(bool performed)
+        {
+            if (Protocol.Phase == StudyPhase.Recall) RecordEvaluation(performed ? GestureEvaluation.Correct : GestureEvaluation.NoGesture);
+            else if (Protocol.Phase == StudyPhase.Training && Protocol.Source == GestureSource.UD) {
+                if (performed) MarkGestureCreated(); else MarkNoGestureCreated();
+            } else if (performed) RecordGesturePerformed();
+            if (!CanChooseObjectResponse) return;
+            if (performed) ExecuteManualAction(Protocol.ReferentId);
+            else NoObjectResponse();
         }
 
 
         public void ExecuteIntent(int intentId)
         {
             if (intentId < 1 || intentId > 22) throw new ArgumentOutOfRangeException(nameof(intentId));
-            if (intentId == 15 || intentId == 20) cube.GetComponent<Renderer>().enabled = true;
-            if (intentId == 20) sphere.GetComponent<Renderer>().enabled = true;
+            if (intentId == 15 || intentId == 20) {
+                cube.transform.localScale = Vector3.zero;
+                cube.GetComponent<Renderer>().enabled = true;
+            }
+            if (intentId == 20) {
+                sphere.transform.localScale = Vector3.zero;
+                sphere.GetComponent<Renderer>().enabled = true;
+            }
             cube.ResetTrigger("BackToIdle");
             cube.SetTrigger(StudyReferents.CubeTriggers[intentId - 1]);
             if (intentId >= 18) {
                 sphere.ResetTrigger("BackSphereIdle");
                 sphere.SetTrigger(StudyReferents.SphereTriggers[intentId - 18]);
             }
+            cubeActionClip = StudyReferents.CubeClipNames[intentId - 1];
+            sphereActionClip = intentId >= 18 ? StudyReferents.SphereClipNames[intentId - 18] : null;
+            animationMinimumSeconds = Math.Max(ClipLength(cube, cubeActionClip), ClipLength(sphere, sphereActionClip));
+            cubeActionSeen = sphereActionSeen = false;
+            animationStartedAt = Now;
+            AnimationPending = true;
         }
         public void CheckBackend() { StartCoroutine(CheckBackendRoutine()); }
         IEnumerator CheckBackendRoutine()
@@ -271,6 +524,8 @@ namespace MotionMind.Study
                     throw new InvalidOperationException("No valid prediction can be applied to this trial.");
                 int id = AiResult.result.intent_id;
                 ExecuteIntent(id);
+                ExecutedIntentId = id;
+                Log.AppendWoZ("ai_action_executed", Protocol, Now, Evaluation, id);
                 PredictedApplied = true;
                 var entry = CreateAudit("prediction_applied"); entry.appliedIntentId = id; entry.requestId = AiResult.request_id; AppendAudit(entry);
                 Log.Append("ai_prediction_animation_command", Protocol, Now, id.ToString());
@@ -282,8 +537,11 @@ namespace MotionMind.Study
                 if (Protocol == null || Protocol.Phase != StudyPhase.Recall || Protocol.configuration.condition != "assisted" || ResponseRecorded ||
                     string.IsNullOrEmpty(UnaidedObservation)) throw new InvalidOperationException("Record unaided observation first.");
                 if (AiState == "analyzing") throw new InvalidOperationException("Cancel or wait for analysis first.");
+                if (Evaluation != null && attempted == (Evaluation == GestureEvaluation.NoGesture))
+                    throw new InvalidOperationException("Assisted outcome conflicts with the recorded gesture evaluation.");
                 ResponseRecorded = true;
                 Log.Append(attempted ? "assisted_trial_attempted" : "assisted_trial_no_attempt", Protocol, Now);
+                Log.AppendWoZ("assisted_outcome", Protocol, Now, Evaluation, ExecutedIntentId, attempted ? "attempted" : "not_attempted");
                 WriteAiAudit("trial_outcome_recorded", null);
             });
         }
@@ -303,7 +561,8 @@ namespace MotionMind.Study
                 RequireSession();
                 Log.Append("advance_requested", Protocol, Now);
                 if (Protocol.HasTrial) {
-                    if (!ResponseRecorded) throw new InvalidOperationException("Record the performed gesture or no-attempt response before advancing.");
+                    if (!CanAdvanceTrial) throw new InvalidOperationException("Record an evaluation and response, then wait for the object animation before advancing.");
+                Log.AppendWoZ("trial_completed", Protocol, Now, Evaluation, ExecutedIntentId, AttemptStatus);
                     Protocol.CompleteResponse(Now);
                 }
                 else {
@@ -347,6 +606,10 @@ namespace MotionMind.Study
         {
             CancelAi();
             ResponseRecorded = false;
+            Evaluation = null;
+            GestureCreated = NoGestureCreated = GesturePerformed = false;
+            ExecutedIntentId = 0;
+            AnimationPending = false;
             UnaidedObservation = null;
             AiResult = null; AiState = "idle"; AiError = null; PredictedApplied = false;
             Capture.Reset();
@@ -354,15 +617,32 @@ namespace MotionMind.Study
             drawingAlarmPlayed = false;
             video.Stop();
             tutorialSurface.gameObject.SetActive(false);
+            ResetStimulus();
+            Log.Append(Protocol.Phase == StudyPhase.Completed ? "session_completed" : "state_entered", Protocol, Now);
+            RefreshLabels();
+        }
+
+        void ResetStimulus()
+        {
+            AnimationPending = false;
+            cubeActionClip = sphereActionClip = null;
             // Clear every old action before restoring the original stimulus state.
             foreach (var trigger in StudyReferents.CubeTriggers) cube.ResetTrigger(trigger);
             foreach (var trigger in StudyReferents.SphereTriggers) sphere.ResetTrigger(trigger);
-            cube.SetTrigger("BackToIdle");
-            sphere.SetTrigger("BackSphereIdle");
+            cube.ResetTrigger("BackToIdle");
+            sphere.ResetTrigger("BackSphereIdle");
+            RestoreIdle(cube, "cubeIdle", initialCubePosition, initialCubeRotation, initialCubeScale);
+            RestoreIdle(sphere, "sphereIdlet", initialSpherePosition, initialSphereRotation, initialSphereScale);
             cube.GetComponent<Renderer>().enabled = !(Protocol.HasTrial && (Protocol.ReferentId == 15 || Protocol.ReferentId == 20));
             sphere.GetComponent<Renderer>().enabled = !(Protocol.HasTrial && Protocol.ReferentId == 20);
-            Log.Append(Protocol.Phase == StudyPhase.Completed ? "session_completed" : "state_entered", Protocol, Now);
-            RefreshLabels();
+        }
+
+        static void RestoreIdle(Animator animator, string state, Vector3 position, Quaternion rotation, Vector3 scale)
+        {
+            animator.Play(state, 0, 0);
+            animator.Update(0);
+            animator.transform.SetLocalPositionAndRotation(position, rotation);
+            animator.transform.localScale = scale;
         }
 
         void RefreshLabels()
@@ -386,7 +666,7 @@ namespace MotionMind.Study
                     phaseLabel.text = prefix + "Session complete"; promptLabel.text = "Thank you for participating."; return;
                 default: phaseLabel.text = prefix + "Session stopped"; promptLabel.text = "Please wait for the researcher."; return;
             }
-            promptLabel.text = StudyReferents.Prompts[Protocol.ReferentId - 1];
+            promptLabel.text = StudyReferents.DisplayPrompt(Protocol.ReferentId);
         }
 
         void OnVideoPrepared(VideoPlayer player)
@@ -434,6 +714,7 @@ namespace MotionMind.Study
 
         void OnDestroy()
         {
+            if (enabledStudyMsaa && QualitySettings.antiAliasing == 2) QualitySettings.antiAliasing = 0;
             CancelAi();
             if (!ending && Log != null && Protocol.Phase != StudyPhase.Completed && Protocol.Phase != StudyPhase.Aborted) {
                 ending = true;

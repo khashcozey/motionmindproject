@@ -20,9 +20,58 @@ namespace MotionMind.Editor
             CheckProtocol();
             CheckRecordsAndMaterials();
             CheckScene();
+            CheckMotionClips();
             CheckAssistanceGuards();
             Debug.Log("MOTIONMIND_MEMORABILITY_CHECKS_OK: " + assertions + " assertions; 594 trial opportunities across all three counterbalance groups.");
         }
+
+        static void CheckMotionClips()
+        {
+            var sample = new GameObject("Animation check");
+            try {
+                var movements = new[] { new Vector3(3, 0, 0), new Vector3(-4.4f, 0, 0),
+                    new Vector3(0, 1.1f, 0), new Vector3(0, -1.1f, 0), new Vector3(0, 0, -1.2f), new Vector3(0, 0, 1.2f) };
+                var angles = new[] { new Vector3(0, 0, -45), new Vector3(0, 0, 45),
+                    new Vector3(0, 45, 0), new Vector3(0, -45, 0), new Vector3(35, 0, 0), new Vector3(-35, 0, 0) };
+                for (int i = 0; i < 6; i++) {
+                    sample.transform.localScale = Vector3.one * 0.6f;
+                    sample.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+                    var movement = LoadClip(StudyReferents.CubeClipNames[i]);
+                    movement.SampleAnimation(sample, movement.length);
+                    Check(Vector3.Distance(sample.transform.localPosition, movements[i]) < 0.001f &&
+                        sample.transform.localScale == Vector3.one * 0.6f && sample.transform.localRotation == Quaternion.identity,
+                        "Movement must reach the intended endpoint without scaling or rotating.");
+                    sample.transform.localPosition = Vector3.zero;
+                    var rotation = LoadClip(StudyReferents.CubeClipNames[i + 6]);
+                    rotation.SampleAnimation(sample, rotation.length);
+                    Check(Quaternion.Angle(sample.transform.localRotation, Quaternion.Euler(angles[i])) < 0.1f &&
+                        sample.transform.localPosition == Vector3.zero && sample.transform.localScale == Vector3.one * 0.6f,
+                        "Rotation must use the intended axis and angle without translating or scaling.");
+                }
+
+                var cubeShrink = LoadClip("cubeShrink");
+                var sphereShrink = LoadClip("sphereShrink");
+                var create = LoadClip("cubeCreate");
+                float previous = 1;
+                for (int i = 0; i <= 20; i++) {
+                    cubeShrink.SampleAnimation(sample, cubeShrink.length * i / 20);
+                    float ratio = sample.transform.localScale.x / 0.6f;
+                    sphereShrink.SampleAnimation(sample, cubeShrink.length * i / 20);
+                    Check(ratio <= previous + 0.001f && Mathf.Abs(ratio - sample.transform.localScale.x / 0.7f) < 0.001f,
+                        "Both shrink clips must decrease at the same rate from their original scales.");
+                    previous = ratio;
+                }
+                Check(Mathf.Abs(previous - 0.5f) < 0.001f, "Shrink clips must end at half scale.");
+                create.SampleAnimation(sample, 0);
+                Check(sample.transform.localScale == Vector3.zero, "Creation starts hidden at zero scale.");
+                create.SampleAnimation(sample, create.length);
+                Check(Vector3.Distance(sample.transform.localScale, Vector3.one * 0.6f) < 0.001f,
+                    "Creation ends at the original cube size.");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(sample); }
+        }
+
+        static AnimationClip LoadClip(string name) => AssetDatabase.LoadAssetAtPath<AnimationClip>("Assets/Animation/" + name + ".anim");
 
         static void CheckAssistanceGuards()
         {
@@ -128,6 +177,12 @@ namespace MotionMind.Editor
                 Check(rows[2][3] == "true", "Pilot events must be explicitly identified.");
                 var coding = ReadCsv(Path.Combine(log.directory, "recall-coding.csv"));
                 Check(coding.Count == 67 && coding.Skip(1).All(row => row.Length == 12 && row[8] == "" && row[9] == ""), "Coding export must contain 66 recall rows with blank scores, not invented correctness.");
+                log.AppendWoZ("gesture_evaluated", protocol, 10.25, GestureEvaluation.Incorrect, 0);
+                log.AppendWoZ("action_executed", protocol, 10.5, GestureEvaluation.Incorrect, 2);
+                var woz = ReadCsv(Path.Combine(log.directory, "woz-events.csv"));
+                Check(woz.Count == 3 && woz.All(row => row.Length == 13), "WoZ events must have separate fixed columns.");
+                Check(woz[1][9] == protocol.ReferentId.ToString() && woz[1][10] == "Incorrect" && woz[1][11] == "attempted" && woz[1][12] == "" &&
+                    woz[2][12] == "2", "Requested action, evaluation, attempt, and executed action must be independent.");
                 var other = new MemorabilitySessionLog(protocol, null, 10, root);
                 Check(other.directory != log.directory && ReadCsv(Path.Combine(log.directory, "events.csv")).Count == 3, "Repeated participant labels must not merge or overwrite sessions.");
                 Check(File.ReadAllText(Path.Combine(log.directory, "session.json")).Contains("Quest 3"), "Hardware adaptations must be recorded in the session manifest.");
@@ -171,6 +226,18 @@ namespace MotionMind.Editor
             var cubeTriggers = study.cube.parameters.Where(item => item.type == AnimatorControllerParameterType.Trigger).Select(item => item.name).ToArray();
             var sphereTriggers = study.sphere.parameters.Where(item => item.type == AnimatorControllerParameterType.Trigger).Select(item => item.name).ToArray();
             Check(StudyReferents.CubeTriggers.All(cubeTriggers.Contains) && StudyReferents.SphereTriggers.All(sphereTriggers.Contains), "Every referent must map to an existing Animator trigger.");
+            Check(StudyReferents.Prompts.Length == 22 && StudyReferents.CubeTriggers.Length == 22 &&
+                StudyReferents.CubeClipNames.Length == 22 && StudyReferents.SphereTriggers.Length == 5 &&
+                StudyReferents.SphereClipNames.Length == 5, "All 22 manual actions must have complete mappings.");
+            var clipNames = study.cube.runtimeAnimatorController.animationClips.Concat(study.sphere.runtimeAnimatorController.animationClips)
+                .Select(clip => clip.name).ToArray();
+            Check(StudyReferents.CubeClipNames.Concat(StudyReferents.SphereClipNames).All(clipNames.Contains),
+                "Every manual action must map to an existing animation clip.");
+            Check(Enumerable.Range(1, 22).Count(id => StudyReferents.Category(id) == "Movement") == 6 &&
+                Enumerable.Range(1, 22).Count(id => StudyReferents.Category(id) == "Rotation") == 6 &&
+                Enumerable.Range(1, 22).Count(id => StudyReferents.Category(id) == "Scaling") == 4 &&
+                Enumerable.Range(1, 22).Count(id => StudyReferents.Category(id) == "Abstract Actions") == 6,
+                "Manual action categories must cover each referent exactly once.");
             Check(study.cube.runtimeAnimatorController.animationClips.Concat(study.sphere.runtimeAnimatorController.animationClips)
                 .All(clip => AnimationUtility.GetAnimationEvents(clip).All(item => !string.IsNullOrWhiteSpace(item.functionName))),
                 "Response clips must not contain unnamed animation callbacks that fail during participant trials.");

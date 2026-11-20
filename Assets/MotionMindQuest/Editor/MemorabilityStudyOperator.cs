@@ -87,7 +87,7 @@ namespace MotionMind.Editor
             if (study.AiResult != null) {
                 var result = study.AiResult.result;
                 EditorGUILayout.LabelField("Result", result.status == "predicted" ?
-                    result.intent_id + " — " + StudyReferents.Prompts[result.intent_id - 1] : result.status);
+                    result.intent_id + " — " + StudyReferents.DisplayPrompt(result.intent_id) : result.status);
                 EditorGUILayout.HelpBox(result.observable_evidence, MessageType.Info);
                 if (result.status == "predicted" && GUILayout.Button("Apply predicted response")) study.ApplyPredictedResponse();
                 if (GUILayout.Button("Dismiss")) study.DismissAi();
@@ -96,6 +96,68 @@ namespace MotionMind.Editor
                 if (GUILayout.Button("Record attempted trial outcome (no animation)")) study.RecordAssistedOutcome(true);
                 if (GUILayout.Button("Record no-attempt outcome")) study.RecordAssistedOutcome(false);
             }
+        }
+
+        void DrawManualResponse(MemorabilityStudyController study)
+        {
+            var protocol = study.Protocol;
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Wizard of Oz controls", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("Requested action", protocol.ReferentId + " — " + StudyReferents.DisplayPrompt(protocol.ReferentId));
+            if (protocol.Phase == StudyPhase.Recall)
+                EditorGUILayout.LabelField("Recall evaluation", study.Evaluation?.ToString() ?? "Pending");
+            else EditorGUILayout.LabelField("Gesture status", study.AttemptStatus == "" ? "Pending" : study.AttemptStatus);
+            EditorGUILayout.LabelField("Object response", study.ResponseRecorded ?
+                (study.ExecutedIntentId == 0 ? "None" : study.ExecutedIntentId + " — " + StudyReferents.DisplayPrompt(study.ExecutedIntentId)) : "Pending");
+            if (protocol.Phase == StudyPhase.Training && protocol.Source == GestureSource.UD) {
+                using (new EditorGUI.DisabledScope(!study.CanManualRespond || study.NoGestureCreated))
+                    if (GUILayout.Button("Demonstrate Object Animation")) study.DemonstrateObjectAnimation();
+                using (new EditorGUI.DisabledScope(!study.CanManualRespond || study.GestureCreated || study.NoGestureCreated)) {
+                    if (GUILayout.Button("Gesture Created")) study.MarkGestureCreated();
+                    if (GUILayout.Button("No Gesture Created")) study.MarkNoGestureCreated();
+                }
+                using (new EditorGUI.DisabledScope(!study.CanManualRespond || !study.GestureCreated))
+                    if (GUILayout.Button("Redefine Gesture")) study.RedefineGesture();
+            } else if (protocol.Phase != StudyPhase.Recall) {
+                using (new EditorGUI.DisabledScope(!study.CanManualRespond || study.GesturePerformed))
+                    if (GUILayout.Button("Gesture Performed")) study.RecordGesturePerformed();
+            } else {
+                using (new EditorGUI.DisabledScope(!study.CanManualRespond || study.Evaluation != null)) {
+                    EditorGUILayout.BeginHorizontal();
+                    if (GUILayout.Button("Correct")) study.RecordEvaluation(GestureEvaluation.Correct);
+                    if (GUILayout.Button("Incorrect")) study.RecordEvaluation(GestureEvaluation.Incorrect);
+                    if (GUILayout.Button("Ambiguous")) study.RecordEvaluation(GestureEvaluation.Ambiguous);
+                    if (GUILayout.Button("No Gesture")) study.RecordEvaluation(GestureEvaluation.NoGesture);
+                    EditorGUILayout.EndHorizontal();
+                }
+            }
+            using (new EditorGUI.DisabledScope(!study.CanManualRespond || !study.CanExecuteObjectAction))
+                if (GUILayout.Button("Execute Requested Action")) study.ExecuteManualAction(protocol.ReferentId);
+            using (new EditorGUI.DisabledScope(!study.CanManualRespond || !study.CanChooseObjectResponse))
+                if (GUILayout.Button("No Object Response")) study.NoObjectResponse();
+
+            if (protocol.Phase == StudyPhase.Recall)
+            foreach (var category in new[] { "Movement", "Rotation", "Scaling", "Abstract Actions" }) {
+                EditorGUILayout.LabelField(category, EditorStyles.boldLabel);
+                int column = 0;
+                for (int id = 1; id <= StudyReferents.Prompts.Length; id++) {
+                    if (StudyReferents.Category(id) != category) continue;
+                    if (column++ % 2 == 0) EditorGUILayout.BeginHorizontal();
+                    var previous = GUI.backgroundColor;
+                    if (id == protocol.ReferentId) GUI.backgroundColor = new Color(0.55f, 0.9f, 0.55f);
+                    int actionId = id;
+                    using (new EditorGUI.DisabledScope(!study.CanManualRespond || !study.CanExecuteObjectAction))
+                        if (GUILayout.Button(id + " — " + StudyReferents.DisplayPrompt(id), GUILayout.MinWidth(250)))
+                            study.ExecuteManualAction(actionId);
+                    GUI.backgroundColor = previous;
+                    if (column % 2 == 0) EditorGUILayout.EndHorizontal();
+                }
+                if (column % 2 != 0) EditorGUILayout.EndHorizontal();
+            }
+            using (new EditorGUI.DisabledScope(!study.CanResetObjects))
+                if (GUILayout.Button("Reset Objects")) study.ResetObjects();
+            if (study.AnimationPending && !study.CanResetObjects && !study.CanAdvanceTrial)
+                EditorGUILayout.HelpBox("Waiting for the object animation to finish before the next cue.", MessageType.Info);
         }
 
         void Draw()
@@ -160,7 +222,7 @@ namespace MotionMind.Editor
             if (GUILayout.Button("Open session folder")) EditorUtility.RevealInFinder(study.Log.directory);
             if (protocol.HasTrial) {
                 EditorGUILayout.LabelField("Trial / referent", (protocol.TrialIndex + 1) + " of 22 / " + protocol.ReferentId);
-                EditorGUILayout.HelpBox(StudyReferents.Prompts[protocol.ReferentId - 1], MessageType.None);
+                EditorGUILayout.HelpBox(StudyReferents.DisplayPrompt(protocol.ReferentId), MessageType.None);
                 if (protocol.Phase == StudyPhase.Training && protocol.Source != GestureSource.UD && !protocol.TutorialShown) {
                     using (new EditorGUI.DisabledScope(study.TutorialPlaying || protocol.Paused)) {
                         if (GUILayout.Button("Play assigned gesture tutorial")) study.PlayTutorial();
@@ -168,12 +230,8 @@ namespace MotionMind.Editor
                     }
                 }
                 if (protocol.Phase == StudyPhase.Recall && protocol.configuration.condition == "assisted") DrawAssistance(study);
-                using (new EditorGUI.DisabledScope(!protocol.CanRecordResponse || study.ResponseRecorded || !study.HeadTracked ||
-                    (protocol.Phase == StudyPhase.Recall && protocol.configuration.condition == "assisted"))) {
-                    if (GUILayout.Button("Gesture performed → trigger object response (Right arrow)")) study.RecordResponse(true);
-                    if (protocol.Phase == StudyPhase.Recall && GUILayout.Button("No gesture attempt → record without animation")) study.RecordResponse(false);
-                }
-                using (new EditorGUI.DisabledScope(protocol.Paused || !study.ResponseRecorded))
+                DrawManualResponse(study);
+                using (new EditorGUI.DisabledScope(!study.CanAdvanceTrial))
                     if (GUILayout.Button("Next phase / cue (Up arrow)")) study.Next();
             }
             else if (protocol.Phase == StudyPhase.Drawing) {

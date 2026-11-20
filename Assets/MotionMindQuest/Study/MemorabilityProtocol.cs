@@ -5,6 +5,7 @@ namespace MotionMind.Study
 {
     public enum GestureSource { ED, UD, XD }
     public enum StudyPhase { Training, Reinforcement, Drawing, RecallInstructions, Recall, BetweenBlocks, Completed, Aborted }
+    public enum GestureEvaluation { Correct, Incorrect, Ambiguous, NoGesture }
 
     [Serializable]
     public class StudyConfiguration
@@ -163,6 +164,14 @@ namespace MotionMind.Study
 
     public static class StudyReferents
     {
+        public static string Category(int id)
+        {
+            if (id < 1 || id > Prompts.Length) throw new ArgumentOutOfRangeException(nameof(id));
+            if (id <= 6) return "Movement";
+            if (id <= 12) return "Rotation";
+            if (id == 13 || id == 14 || id == 21 || id == 22) return "Scaling";
+            return "Abstract Actions";
+        }
         // IDs and wording match the supplied elicitation project.
         public static readonly string[] Prompts = {
             "Move yellow cube to the right side of purple capsule", "Move yellow cube to the left side of blue cylinder",
@@ -173,11 +182,26 @@ namespace MotionMind.Study
             "Destroy both yellow cube and green sphere", "Create two objects at the same time",
             "Enlarge both yellow cube and green sphere", "Shrink both yellow cube and green sphere"
         };
+        public static string DisplayPrompt(int id) => id switch {
+            9 => "Spin yellow cube left",
+            10 => "Spin yellow cube right",
+            11 => "Rotate yellow cube up",
+            12 => "Rotate yellow cube down",
+            _ => Prompts[id - 1]
+        };
+
         public static readonly string[] CubeTriggers = {
             "MoveToRight", "MoveToLeft", "MoveUp", "MoveDown", "MoveTowards", "MoveAway", "RollClockwise", "RollCounterClockwise",
             "YawLeft", "YawRight", "PitchUp", "PitchDown", "Enlarge", "Shrink", "Create", "Destory", "Select",
             "SelectWithSphere", "DestoryWithSphere", "CreateWithSphere", "EnlargeWithSphere", "ShrinkWithSphere"
         };
         public static readonly string[] SphereTriggers = { "SphereSelect", "SphereDestory", "SphereCreate", "SphereEnlarge", "SphereShrink" };
+        public static readonly string[] CubeClipNames = {
+            "cubeMoveRight", "cubeMoveLeft", "cubeMoveUp", "cubeMoveDown", "cubeMoveTowards", "cubeMoveAway",
+            "cubeRollClockwise", "cubeRollCounterClockwise", "cubeYawLeft", "cubeYawRight", "cubePitchUp", "cubePitchDown",
+            "cubeEnlarge", "cubeShrink", "cubeCreate", "cubeDestroy", "cubeSelect", "cubeSelect", "cubeDestroy",
+            "cubeCreate", "cubeEnlarge", "cubeShrink"
+        };
+        public static readonly string[] SphereClipNames = { "sphereSelect", "sphereDestory", "sphereCreate", "sphereEnlarge", "sphereShrink" };
     }
 }
