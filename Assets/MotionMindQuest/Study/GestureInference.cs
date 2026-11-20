@@ -36,6 +36,7 @@ namespace MotionMind.Study
     }
     public static class GestureInference
     {
+        public const int MaxFrames = 64;
         public static bool Eligible(StudyConfiguration config, StudyPhase phase, bool paused, bool responseRecorded,
             bool observationRecorded, bool frozen, bool pending, bool applied)
         {
@@ -46,7 +47,7 @@ namespace MotionMind.Study
         public static InferenceRequest Prepare(GestureAttempt attempt, int maxFrames = 20, int maxPayloadBytes = 5_000_000)
         {
             if (attempt == null || attempt.frames == null || attempt.frames.Length < 2) throw new InvalidOperationException("Freeze a multi-frame attempt first.");
-            maxFrames = Mathf.Clamp(maxFrames, 2, 24);
+            maxFrames = Mathf.Clamp(maxFrames, 2, MaxFrames);
             var selected = Enumerable.Range(0, Math.Min(maxFrames, attempt.frames.Length)).Select(i =>
                 attempt.frames[(int)Math.Round((double)i * (attempt.frames.Length - 1) / (Math.Min(maxFrames, attempt.frames.Length) - 1))]).ToArray();
             if (selected.Any(f => f.jpeg == null || f.jpeg.Length > 450_000))
@@ -77,12 +78,15 @@ namespace MotionMind.Study
                     done(null, "Backend HTTP " + request.responseCode + ": " + request.downloadHandler.text);
                     yield break;
                 }
-                try {
-                    var result = JsonUtility.FromJson<InferenceEnvelope>(request.downloadHandler.text);
-                    result.rawJson = request.downloadHandler.text;
-                    done(Valid(result) && result.request_id == input.request_id && result.attempt_id == input.attempt_id ? result : null,
-                        Valid(result) ? null : "Invalid or mismatched model result");
-                } catch (Exception e) { done(null, "Malformed backend response: " + e.Message); }
+                InferenceEnvelope result;
+                try { result = JsonUtility.FromJson<InferenceEnvelope>(request.downloadHandler.text); }
+                catch (Exception e) { done(null, "Malformed backend response: " + e.Message); yield break; }
+                if (!Valid(result) || result.request_id != input.request_id || result.attempt_id != input.attempt_id) {
+                    done(null, "Invalid or mismatched model result");
+                    yield break;
+                }
+                result.rawJson = request.downloadHandler.text;
+                done(result, null);
             }
         }
     }

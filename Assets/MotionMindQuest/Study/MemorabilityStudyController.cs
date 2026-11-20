@@ -45,8 +45,9 @@ namespace MotionMind.Study
         public string AiError { get; private set; }
         public InferenceEnvelope AiResult { get; private set; }
         public bool PredictedApplied { get; private set; }
+        public bool CanAnalyzeAttempt => HeadTracked && (UnaidedObservation == "incomplete" || UnaidedObservation == "unsuccessful");
         public bool CanAskAi => Protocol != null && GestureInference.Eligible(Protocol.configuration, Protocol.Phase,
-            Protocol.Paused, ResponseRecorded, !string.IsNullOrEmpty(UnaidedObservation),
+            Protocol.Paused, ResponseRecorded, CanAnalyzeAttempt,
             Capture.Frozen != null, AiState == "analyzing", PredictedApplied);
         int trialEpoch;
         Coroutine pending;
@@ -388,13 +389,30 @@ namespace MotionMind.Study
                 BackendStatus = request.result == UnityWebRequest.Result.Success ? request.downloadHandler.text : "Unavailable: " + request.error;
             }
         }
+        public void FinishUnaided(GestureEvaluation evaluation)
+        {
+            string observation = evaluation switch {
+                GestureEvaluation.Correct => "successful",
+                GestureEvaluation.Incorrect => "unsuccessful",
+                GestureEvaluation.Ambiguous => "incomplete",
+                GestureEvaluation.NoGesture => "no_attempt",
+                _ => throw new ArgumentOutOfRangeException(nameof(evaluation))
+            };
+            RecordUnaided(observation);
+            if (Error != null) return;
+            RecordEvaluation(evaluation);
+            if (Error != null || !CanAnalyzeAttempt) return;
+            FreezeAttempt();
+            if (Error == null) AskAi();
+        }
+
         public void RecordUnaided(string observation)
         {
             Act(() => {
-                if (Protocol == null || Protocol.Phase != StudyPhase.Recall || Protocol.configuration.condition != "assisted" || ResponseRecorded)
+                if (Protocol == null || Protocol.Paused || !HeadTracked || Protocol.Phase != StudyPhase.Recall || Protocol.configuration.condition != "assisted" || ResponseRecorded)
                     throw new InvalidOperationException("Unaided observation belongs to assisted recall before the response.");
                 if (UnaidedObservation != null) throw new InvalidOperationException("Unaided observation already recorded.");
-                if (observation != "incomplete" && observation != "unsuccessful" && observation != "no_attempt")
+                if (observation != "successful" && observation != "incomplete" && observation != "unsuccessful" && observation != "no_attempt")
                     throw new ArgumentException("Invalid unaided observation.");
                 UnaidedObservation = observation;
                 Log.Append("unaided_observation", Protocol, Now, observation);
@@ -404,7 +422,8 @@ namespace MotionMind.Study
         public void FreezeAttempt()
         {
             Act(() => {
-                if (Protocol == null || Protocol.Phase != StudyPhase.Recall || Protocol.configuration.condition != "assisted" || ResponseRecorded || PredictedApplied)
+                if (Protocol == null || Protocol.Paused || !CanAnalyzeAttempt || Protocol.Phase != StudyPhase.Recall ||
+                    Protocol.configuration.condition != "assisted" || ResponseRecorded || PredictedApplied)
                     throw new InvalidOperationException("Capture is available during assisted recall only.");
                 var attempt = Capture.Freeze(Log.directory);
                 WriteAiAudit("attempt_frozen", null);
@@ -442,11 +461,13 @@ namespace MotionMind.Study
                 pending = StartCoroutine(GestureInference.Send(BackendUrl, request, (result, error) => {
                     pending = null;
                     if (epoch != trialEpoch || Log == null || Log.sessionId != session || Protocol.Phase != StudyPhase.Recall) return;
-                    AiResult = result; AiError = error;
-                    AiState = error == null ? (result.result.status == "predicted" ? "completed" : "abstained") : "failed";
-                    audit.response = result; audit.error = error; audit.eventType = AiState;
-                    audit.totalMs = (int)Math.Round((Now - submittedAt) * 1000) + preparationMs;
-                    AppendAudit(audit);
+                    Act(() => {
+                        AiResult = result; AiError = error;
+                        AiState = error == null ? (result.result.status == "predicted" ? "completed" : "abstained") : "failed";
+                        audit.response = result; audit.error = error; audit.eventType = AiState;
+                        audit.totalMs = (int)Math.Round((Now - submittedAt) * 1000) + preparationMs;
+                        AppendAudit(audit);
+                    });
                 }));
             });
         }
@@ -455,14 +476,27 @@ namespace MotionMind.Study
             if (pending != null) { StopCoroutine(pending); pending = null; AiState = "canceled"; WriteAiAudit("canceled", null); }
             trialEpoch++;
         }
-        public void DismissAi() { if (AiState == "analyzing") CancelAi(); AiResult = null; AiState = "dismissed"; WriteAiAudit("dismissed", null); }
+        public void DismissAi()
+        {
+            Act(() => {
+                if (AiResult == null || PredictedApplied) return;
+                var entry = CreateAudit(AiResult.result.status == "predicted" ? "prediction_rejected" : "dismissed");
+                entry.requestId = AiResult.request_id;
+                AppendAudit(entry);
+                AiResult = null;
+                AiState = "dismissed";
+            });
+        }
         public void ApplyPredictedResponse()
         {
             Act(() => {
-                if (Protocol == null || Protocol.Phase != StudyPhase.Recall || Protocol.configuration.condition != "assisted" ||
+                if (Protocol == null || Protocol.Paused || !HeadTracked || Protocol.Phase != StudyPhase.Recall || Protocol.configuration.condition != "assisted" ||
                     ResponseRecorded || PredictedApplied || AiResult == null || AiResult.result.status != "predicted" || !GestureInference.Valid(AiResult))
                     throw new InvalidOperationException("No valid prediction can be applied to this trial.");
                 int id = AiResult.result.intent_id;
+                var confirmation = CreateAudit("prediction_confirmed");
+                confirmation.requestId = AiResult.request_id;
+                AppendAudit(confirmation);
                 ExecuteIntent(id);
                 ExecutedIntentId = id;
                 Log.AppendWoZ("ai_action_executed", Protocol, Now, Evaluation, id);
@@ -474,8 +508,9 @@ namespace MotionMind.Study
         public void RecordAssistedOutcome(bool attempted)
         {
             Act(() => {
-                if (Protocol == null || Protocol.Phase != StudyPhase.Recall || Protocol.configuration.condition != "assisted" || ResponseRecorded ||
-                    string.IsNullOrEmpty(UnaidedObservation)) throw new InvalidOperationException("Record unaided observation first.");
+                if (Protocol == null || Protocol.Paused || !HeadTracked || Protocol.Phase != StudyPhase.Recall ||
+                    Protocol.configuration.condition != "assisted" || ResponseRecorded || Evaluation == null ||
+                    string.IsNullOrEmpty(UnaidedObservation)) throw new InvalidOperationException("Record the unaided evaluation first and keep tracking active.");
                 if (AiState == "analyzing") throw new InvalidOperationException("Cancel or wait for analysis first.");
                 if (Evaluation != null && attempted == (Evaluation == GestureEvaluation.NoGesture))
                     throw new InvalidOperationException("Assisted outcome conflicts with the recorded gesture evaluation.");
@@ -520,7 +555,7 @@ namespace MotionMind.Study
                 RequireSession();
                 if (Protocol.Paused && !HeadTracked) throw new InvalidOperationException("Restore headset tracking before resuming a trial.");
                 Protocol.SetPaused(!Protocol.Paused);
-                if (Protocol.Paused) video.Pause();
+                if (Protocol.Paused) { CancelAi(); video.Pause(); }
                 else if (tutorialSurface.gameObject.activeSelf && !Protocol.TutorialShown && !preparingVideo) video.Play();
                 Log.Append(Protocol.Paused ? "paused" : "resumed", Protocol, Now);
                 RefreshLabels();

@@ -19,7 +19,9 @@ def test_target_blind_allowlist():
 def test_temporal_order_and_limits():
     p=payload(); p['frames'][1]['t_ms']=0
     with pytest.raises(ValueError): AnalysisInput.model_validate(p)
-    p=payload(); p['frames']=p['frames']*13
+    p=payload(); p['frames']=[{'t_ms':i*125,'jpeg_base64':JPEG} for i in range(64)]
+    assert len(AnalysisInput.model_validate(p).frames) == 64
+    p['frames'].append({'t_ms':64*125,'jpeg_base64':JPEG})
     with pytest.raises(ValueError): AnalysisInput.model_validate(p)
 
 def test_prediction_and_abstention():
@@ -35,25 +37,29 @@ def test_missing_key_visible(monkeypatch):
     assert client.post('/analyze',json=payload()).status_code==503
 
 def test_fake_model_replay_success(monkeypatch):
+    import json
+    import httpx
     import openai
-    from types import SimpleNamespace
+    client_type = openai.AsyncOpenAI
     calls=[]
-    class FakeResponses:
-        async def create(self, **kwargs):
-            calls.append(kwargs)
-            return SimpleNamespace(status='completed', output=[],
-                output_text='{"status":"predicted","intent_id":3,"observable_evidence":"upward movement","alternatives":[],"limitations":[]}',
-                model='chat-latest', id='fake-response', usage=None)
-    class FakeClient:
-        responses=FakeResponses()
-        async def __aenter__(self): return self
-        async def __aexit__(self,*args): pass
+    def handle(request):
+        calls.append(json.loads(request.content))
+        prediction = dict(status='predicted', intent_id=3, observable_evidence='upward movement',
+                          alternatives=[], limitations=[])
+        message = dict(type='message', role='assistant', id='msg_test', status='completed',
+                       content=[dict(type='output_text', text=json.dumps(prediction), annotations=[])])
+        response = dict(type='response.completed', sequence_number=1,
+                        response=dict(id='resp_test', status='completed', model='chat-latest', output=[message]))
+        return httpx.Response(200, headers={'content-type':'text/event-stream'},
+                              text=f'event: response.completed\ndata: {json.dumps(response)}\n\n')
     monkeypatch.setenv('OPENAI_API_KEY','fake-only')
-    monkeypatch.setattr(openai,'AsyncOpenAI',lambda **kwargs:FakeClient())
+    monkeypatch.setattr(openai,'AsyncOpenAI',lambda **kwargs:client_type(
+        **kwargs, base_url='https://mock.invalid/v1', http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle))))
     result=TestClient(app).post('/analyze',json=payload())
     assert result.status_code==200, result.text
     assert result.json()['result']['intent_id']==3
     assert len(calls)==1 and calls[0]['model']=='chat-latest'
+    assert calls[0]['stream'] and calls[0]['store'] is False
     assert 'target' not in str(calls[0])
 
 def test_catalog_matches_unity_source():

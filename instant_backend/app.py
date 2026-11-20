@@ -22,9 +22,10 @@ PROMPT = ('Infer the semantic command intended by the visible physical hand conf
           'Do not guess when evidence is ambiguous or absent. Give only a short description of observable evidence, not reasoning. '
           'The current requested command is unknown to you. Candidate catalog: ' + json.dumps(CATALOG, separators=(',', ':')))
 PROMPT_SHA256 = hashlib.sha256(PROMPT.encode()).hexdigest()
-MAX_FRAMES = 24
+MAX_FRAMES = 64
 MAX_IMAGE_BYTES = 450_000
 MAX_BODY = 8_000_000
+MAX_CLIP_BYTES = 5_000_000
 
 class Frame(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -42,6 +43,7 @@ class AnalysisInput(BaseModel):
         times = [f.t_ms for f in self.frames]
         if times[0] != 0 or any(b <= a for a,b in zip(times,times[1:])):
             raise ValueError('Frame timestamps must start at zero and strictly increase')
+        clip_bytes = 0
         for f in self.frames:
             try:
                 data = base64.b64decode(f.jpeg_base64, validate=True)
@@ -49,6 +51,9 @@ class AnalysisInput(BaseModel):
                 raise ValueError('Invalid base64 image') from exc
             if len(data) > MAX_IMAGE_BYTES or not data.startswith(b'\xff\xd8') or not data.endswith(b'\xff\xd9'):
                 raise ValueError('Expected bounded JPEG image')
+            clip_bytes += len(data)
+        if clip_bytes > MAX_CLIP_BYTES:
+            raise ValueError('Clip exceeds JPEG payload limit')
         return self
 
 class Prediction(BaseModel):
@@ -79,7 +84,15 @@ def build_model_request(inp: AnalysisInput):
         content.append({'type':'input_image','image_url':'data:image/jpeg;base64,'+frame.jpeg_base64,'detail':'high'})
     return {'model':MODEL,'input':[{'role':'user','content':content}],
             'text':{'format':{'type':'json_schema','name':'gesture_intent','strict':True,
-                    'schema':Prediction.model_json_schema()}},'max_output_tokens':300}
+                    'schema':Prediction.model_json_schema()}},'max_output_tokens':300,'store':False}
+
+async def read_model_response(client, inp: AnalysisInput):
+    stream = await client.responses.create(**build_model_request(inp), stream=True)
+    async with stream:
+        async for event in stream:
+            if event.type in {'response.completed', 'response.failed', 'response.incomplete'}:
+                return event.response
+    raise HTTPException(502, 'Model response stream closed before completion')
 
 app = FastAPI(title='MotionMind Instant bridge')
 from asyncio import Semaphore
@@ -114,7 +127,7 @@ async def analyze(inp: AnalysisInput):
             for attempt in range(2):
                 attempts += 1
                 try:
-                    response = await client.responses.create(**build_model_request(inp))
+                    response = await read_model_response(client, inp)
                     break
                 except openai.AuthenticationError as exc:
                     raise HTTPException(401, 'OpenAI credentials rejected') from exc
