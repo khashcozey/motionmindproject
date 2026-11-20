@@ -69,11 +69,18 @@ namespace MotionMind.Study
                 GameObject.Find("Capsule").GetComponent<Renderer>(), controller.sphere.GetComponent<Renderer>() };
             for (int side = 0; side < 2; side++) {
                 var clip = cube.runtimeAnimatorController.animationClips.First(item => item.name == StudyReferents.CubeClipNames[side]);
+                float direction = side == 0 ? 1 : -1;
+                float previous = 0;
                 for (int frame = 0; frame <= 60; frame++) {
                     clip.SampleAnimation(cube.gameObject, clip.length * frame / 60);
-                    Check(markers.All(marker => !cubeRenderer.bounds.Intersects(marker.bounds)),
-                        "Side movement must clear the other objects throughout the animation.");
+                    var position = cube.transform.localPosition;
+                    Check(Mathf.Abs(position.y) < 0.001f && Mathf.Abs(position.z) < 0.001f &&
+                        position.x * direction >= previous,
+                        "Side movement must progress directly along the horizontal axis.");
+                    previous = position.x * direction;
                 }
+                Check(markers.All(marker => !cubeRenderer.bounds.Intersects(marker.bounds)),
+                    "The final cube position must clear all other objects.");
                 float offset = Vector3.Dot(cube.transform.position - markers[1 - side].transform.position, stimulusAnchor.right);
                 Check(side == 0 ? offset > 0 : offset < 0, "Cube must end beyond the named reference object.");
             }
@@ -100,6 +107,9 @@ namespace MotionMind.Study
             bool checkedUdCreation = false;
             while (protocol.Phase != StudyPhase.Completed) {
                 if (protocol.HasTrial) {
+                    float expectedStartScale = protocol.ReferentId == 14 ? 0.9f : 0.6f;
+                    Check(Mathf.Abs(cube.transform.localScale.x - expectedStartScale) < 0.001f,
+                        "New cues must begin at their assigned scale, with enlargement only for solo shrink.");
                     Check(controller.promptLabel.text == StudyReferents.DisplayPrompt(protocol.ReferentId), "Participant prompt must match the live protocol referent.");
                     if (protocol.Phase == StudyPhase.Training && protocol.Source != GestureSource.UD) controller.ConfirmPilotTutorial();
                     if (protocol.Phase == StudyPhase.Training && protocol.Source == GestureSource.UD && !checkedUdCreation) {
@@ -110,6 +120,8 @@ namespace MotionMind.Study
                         while (!controller.CanResetObjects && controller.Now - demoStart < 5) yield return null;
                         Check(controller.CanResetObjects, "Demonstration must finish before reset.");
                         controller.ResetObjects();
+                        Check(Mathf.Abs(cube.transform.localScale.x - expectedStartScale) < 0.001f,
+                            "Reset after a demonstration must restore the assigned cue scale.");
                         controller.MarkGestureCreated();
                         controller.RedefineGesture();
                         Check(!controller.GestureCreated && !controller.ResponseRecorded && protocol.Responses == before,

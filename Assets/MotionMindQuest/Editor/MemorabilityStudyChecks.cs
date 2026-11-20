@@ -31,18 +31,20 @@ namespace MotionMind.Editor
             try {
                 var movements = new[] { new Vector3(3, 0, 0), new Vector3(-4.4f, 0, 0),
                     new Vector3(0, 1.1f, 0), new Vector3(0, -1.1f, 0), new Vector3(0, 0, -1.2f), new Vector3(0, 0, 1.2f) };
-                var angles = new[] { new Vector3(0, 0, -45), new Vector3(0, 0, 45),
-                    new Vector3(0, 45, 0), new Vector3(0, -45, 0), new Vector3(35, 0, 0), new Vector3(-35, 0, 0) };
+                var angles = new[] { new Vector3(0, 0, -45), new Vector3(0, 0, 75),
+                    new Vector3(0, 75, 0), new Vector3(0, -45, 0), new Vector3(95, 0, 0), new Vector3(-35, 0, 0) };
                 for (int i = 0; i < 6; i++) {
                     sample.transform.localScale = Vector3.one * 0.6f;
                     sample.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
                     var movement = LoadClip(StudyReferents.CubeClipNames[i]);
+                    if (i == 2 || i == 3) Check(Mathf.Abs(movement.length - 0.85f) < 0.001f, "Vertical movement takes 0.85 seconds.");
                     movement.SampleAnimation(sample, movement.length);
                     Check(Vector3.Distance(sample.transform.localPosition, movements[i]) < 0.001f &&
                         sample.transform.localScale == Vector3.one * 0.6f && sample.transform.localRotation == Quaternion.identity,
                         "Movement must reach the intended endpoint without scaling or rotating.");
                     sample.transform.localPosition = Vector3.zero;
                     var rotation = LoadClip(StudyReferents.CubeClipNames[i + 6]);
+                    if (i == 4) Check(Mathf.Abs(rotation.length - 0.9f) < 0.001f, "Rotate up takes 0.9 seconds.");
                     rotation.SampleAnimation(sample, rotation.length);
                     Check(Quaternion.Angle(sample.transform.localRotation, Quaternion.Euler(angles[i])) < 0.1f &&
                         sample.transform.localPosition == Vector3.zero && sample.transform.localScale == Vector3.one * 0.6f,
@@ -62,6 +64,16 @@ namespace MotionMind.Editor
                     previous = ratio;
                 }
                 Check(Mathf.Abs(previous - 0.5f) < 0.001f, "Shrink clips must end at half scale.");
+                var soloShrink = LoadClip(StudyReferents.CubeClipNames[13]);
+                soloShrink.SampleAnimation(sample, 0);
+                Check(Mathf.Abs(sample.transform.localScale.x - 0.9f) < 0.001f, "Solo shrink starts at the larger cue scale.");
+                previous = 0.9f;
+                for (int i = 1; i <= 20; i++) {
+                    soloShrink.SampleAnimation(sample, soloShrink.length * i / 20);
+                    Check(sample.transform.localScale.x <= previous, "Solo shrink must decrease continuously.");
+                    previous = sample.transform.localScale.x;
+                }
+                Check(Mathf.Abs(previous - 0.3f) < 0.001f, "Solo shrink preserves its final scale.");
                 create.SampleAnimation(sample, 0);
                 Check(sample.transform.localScale == Vector3.zero, "Creation starts hidden at zero scale.");
                 create.SampleAnimation(sample, create.length);
