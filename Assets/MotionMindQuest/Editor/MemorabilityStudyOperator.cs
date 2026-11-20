@@ -87,7 +87,7 @@ namespace MotionMind.Editor
             if (study.AiResult != null) {
                 var result = study.AiResult.result;
                 EditorGUILayout.LabelField("Result", result.status == "predicted" ?
-                    result.intent_id + " — " + StudyReferents.Prompts[result.intent_id - 1] : result.status);
+                    result.intent_id + " — " + StudyReferents.DisplayPrompt(result.intent_id) : result.status);
                 EditorGUILayout.HelpBox(result.observable_evidence, MessageType.Info);
                 if (result.status == "predicted" && GUILayout.Button("Apply predicted response")) study.ApplyPredictedResponse();
                 if (GUILayout.Button("Dismiss")) study.DismissAi();
@@ -103,12 +103,12 @@ namespace MotionMind.Editor
             var protocol = study.Protocol;
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Wizard of Oz controls", EditorStyles.boldLabel);
-            EditorGUILayout.LabelField("Requested action", protocol.ReferentId + " — " + StudyReferents.Prompts[protocol.ReferentId - 1]);
+            EditorGUILayout.LabelField("Requested action", protocol.ReferentId + " — " + StudyReferents.DisplayPrompt(protocol.ReferentId));
             if (protocol.Phase == StudyPhase.Recall)
                 EditorGUILayout.LabelField("Recall evaluation", study.Evaluation?.ToString() ?? "Pending");
             else EditorGUILayout.LabelField("Gesture status", study.AttemptStatus == "" ? "Pending" : study.AttemptStatus);
             EditorGUILayout.LabelField("Object response", study.ResponseRecorded ?
-                (study.ExecutedIntentId == 0 ? "None" : study.ExecutedIntentId + " — " + StudyReferents.Prompts[study.ExecutedIntentId - 1]) : "Pending");
+                (study.ExecutedIntentId == 0 ? "None" : study.ExecutedIntentId + " — " + StudyReferents.DisplayPrompt(study.ExecutedIntentId)) : "Pending");
             if (protocol.Phase == StudyPhase.Training && protocol.Source == GestureSource.UD) {
                 using (new EditorGUI.DisabledScope(!study.CanManualRespond || study.NoGestureCreated))
                     if (GUILayout.Button("Demonstrate Object Animation")) study.DemonstrateObjectAnimation();
@@ -147,7 +147,7 @@ namespace MotionMind.Editor
                     if (id == protocol.ReferentId) GUI.backgroundColor = new Color(0.55f, 0.9f, 0.55f);
                     int actionId = id;
                     using (new EditorGUI.DisabledScope(!study.CanManualRespond || !study.CanExecuteObjectAction))
-                        if (GUILayout.Button(id + " — " + StudyReferents.Prompts[id - 1], GUILayout.MinWidth(250)))
+                        if (GUILayout.Button(id + " — " + StudyReferents.DisplayPrompt(id), GUILayout.MinWidth(250)))
                             study.ExecuteManualAction(actionId);
                     GUI.backgroundColor = previous;
                     if (column % 2 == 0) EditorGUILayout.EndHorizontal();
@@ -222,7 +222,7 @@ namespace MotionMind.Editor
             if (GUILayout.Button("Open session folder")) EditorUtility.RevealInFinder(study.Log.directory);
             if (protocol.HasTrial) {
                 EditorGUILayout.LabelField("Trial / referent", (protocol.TrialIndex + 1) + " of 22 / " + protocol.ReferentId);
-                EditorGUILayout.HelpBox(StudyReferents.Prompts[protocol.ReferentId - 1], MessageType.None);
+                EditorGUILayout.HelpBox(StudyReferents.DisplayPrompt(protocol.ReferentId), MessageType.None);
                 if (protocol.Phase == StudyPhase.Training && protocol.Source != GestureSource.UD && !protocol.TutorialShown) {
                     using (new EditorGUI.DisabledScope(study.TutorialPlaying || protocol.Paused)) {
                         if (GUILayout.Button("Play assigned gesture tutorial")) study.PlayTutorial();
