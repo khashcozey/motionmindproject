@@ -63,13 +63,44 @@ namespace MotionMind.Study
             Check(controller.cube.GetComponent<Renderer>().bounds.size.x > 0.12f &&
                 controller.cube.GetComponent<Renderer>().bounds.size.x < 0.3f,
                 "The main cube should be visible at a comfortable physical scale.");
+            var cube = controller.cube;
+            var cubeRenderer = cube.GetComponent<Renderer>();
+            var markers = new[] { GameObject.Find("Cylinder").GetComponent<Renderer>(),
+                GameObject.Find("Capsule").GetComponent<Renderer>(), controller.sphere.GetComponent<Renderer>() };
+            for (int side = 0; side < 2; side++) {
+                var clip = cube.runtimeAnimatorController.animationClips.First(item => item.name == StudyReferents.CubeClipNames[side]);
+                for (int frame = 0; frame <= 60; frame++) {
+                    clip.SampleAnimation(cube.gameObject, clip.length * frame / 60);
+                    Check(markers.All(marker => !cubeRenderer.bounds.Intersects(marker.bounds)),
+                        "Side movement must clear the other objects throughout the animation.");
+                }
+                float offset = Vector3.Dot(cube.transform.position - markers[1 - side].transform.position, stimulusAnchor.right);
+                Check(side == 0 ? offset > 0 : offset < 0, "Cube must end beyond the named reference object.");
+            }
+            cube.transform.localPosition = Vector3.zero;
+            var anchoredPosition = cube.transform.position;
+            var instructionCanvas = controller.promptLabel.canvas;
+            Check(instructionCanvas.renderMode == RenderMode.WorldSpace && controller.phaseLabel.canvas == instructionCanvas &&
+                instructionCanvas.transform.IsChildOf(stimulusAnchor), "Both instructions must use the room-fixed canvas.");
+            var instructionPosition = instructionCanvas.transform.position;
+            var instructionRotation = instructionCanvas.transform.rotation;
+            var camera = Camera.main.transform;
+            var initialHeadPosition = camera.localPosition;
+            var initialHeadRotation = camera.localRotation;
+            camera.localPosition += Vector3.right * 0.2f;
+            camera.localRotation *= Quaternion.Euler(10, 30, 0);
+            Check(cube.transform.position == anchoredPosition, "Head translation must not drag the study objects.");
+            Check(instructionCanvas.transform.position == instructionPosition && instructionCanvas.transform.rotation == instructionRotation,
+                "Moving or turning the headset must not move or turn the instructions.");
+            camera.localPosition = initialHeadPosition;
+            camera.localRotation = initialHeadRotation;
             var protocol = controller.Protocol;
             int count = 0;
             int specialRecall = 0;
             bool checkedUdCreation = false;
             while (protocol.Phase != StudyPhase.Completed) {
                 if (protocol.HasTrial) {
-                    Check(controller.promptLabel.text == StudyReferents.Prompts[protocol.ReferentId - 1], "Participant prompt must match the live protocol referent.");
+                    Check(controller.promptLabel.text == StudyReferents.DisplayPrompt(protocol.ReferentId), "Participant prompt must match the live protocol referent.");
                     if (protocol.Phase == StudyPhase.Training && protocol.Source != GestureSource.UD) controller.ConfirmPilotTutorial();
                     if (protocol.Phase == StudyPhase.Training && protocol.Source == GestureSource.UD && !checkedUdCreation) {
                         int before = protocol.Responses;

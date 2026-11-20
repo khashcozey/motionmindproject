@@ -20,9 +20,58 @@ namespace MotionMind.Editor
             CheckProtocol();
             CheckRecordsAndMaterials();
             CheckScene();
+            CheckMotionClips();
             CheckAssistanceGuards();
             Debug.Log("MOTIONMIND_MEMORABILITY_CHECKS_OK: " + assertions + " assertions; 594 trial opportunities across all three counterbalance groups.");
         }
+
+        static void CheckMotionClips()
+        {
+            var sample = new GameObject("Animation check");
+            try {
+                var movements = new[] { new Vector3(3, 0, 0), new Vector3(-4.4f, 0, 0),
+                    new Vector3(0, 1.1f, 0), new Vector3(0, -1.1f, 0), new Vector3(0, 0, -1.2f), new Vector3(0, 0, 1.2f) };
+                var angles = new[] { new Vector3(0, 0, -45), new Vector3(0, 0, 45),
+                    new Vector3(0, 45, 0), new Vector3(0, -45, 0), new Vector3(35, 0, 0), new Vector3(-35, 0, 0) };
+                for (int i = 0; i < 6; i++) {
+                    sample.transform.localScale = Vector3.one * 0.6f;
+                    sample.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+                    var movement = LoadClip(StudyReferents.CubeClipNames[i]);
+                    movement.SampleAnimation(sample, movement.length);
+                    Check(Vector3.Distance(sample.transform.localPosition, movements[i]) < 0.001f &&
+                        sample.transform.localScale == Vector3.one * 0.6f && sample.transform.localRotation == Quaternion.identity,
+                        "Movement must reach the intended endpoint without scaling or rotating.");
+                    sample.transform.localPosition = Vector3.zero;
+                    var rotation = LoadClip(StudyReferents.CubeClipNames[i + 6]);
+                    rotation.SampleAnimation(sample, rotation.length);
+                    Check(Quaternion.Angle(sample.transform.localRotation, Quaternion.Euler(angles[i])) < 0.1f &&
+                        sample.transform.localPosition == Vector3.zero && sample.transform.localScale == Vector3.one * 0.6f,
+                        "Rotation must use the intended axis and angle without translating or scaling.");
+                }
+
+                var cubeShrink = LoadClip("cubeShrink");
+                var sphereShrink = LoadClip("sphereShrink");
+                var create = LoadClip("cubeCreate");
+                float previous = 1;
+                for (int i = 0; i <= 20; i++) {
+                    cubeShrink.SampleAnimation(sample, cubeShrink.length * i / 20);
+                    float ratio = sample.transform.localScale.x / 0.6f;
+                    sphereShrink.SampleAnimation(sample, cubeShrink.length * i / 20);
+                    Check(ratio <= previous + 0.001f && Mathf.Abs(ratio - sample.transform.localScale.x / 0.7f) < 0.001f,
+                        "Both shrink clips must decrease at the same rate from their original scales.");
+                    previous = ratio;
+                }
+                Check(Mathf.Abs(previous - 0.5f) < 0.001f, "Shrink clips must end at half scale.");
+                create.SampleAnimation(sample, 0);
+                Check(sample.transform.localScale == Vector3.zero, "Creation starts hidden at zero scale.");
+                create.SampleAnimation(sample, create.length);
+                Check(Vector3.Distance(sample.transform.localScale, Vector3.one * 0.6f) < 0.001f,
+                    "Creation ends at the original cube size.");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(sample); }
+        }
+
+        static AnimationClip LoadClip(string name) => AssetDatabase.LoadAssetAtPath<AnimationClip>("Assets/Animation/" + name + ".anim");
 
         static void CheckAssistanceGuards()
         {

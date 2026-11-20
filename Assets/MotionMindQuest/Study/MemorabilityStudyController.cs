@@ -66,7 +66,10 @@ namespace MotionMind.Study
 
         GestureMaterials materials;
         Transform worldStimuli;
+        Vector3 initialCubePosition, initialSpherePosition;
+        Quaternion initialCubeRotation, initialSphereRotation;
         Vector3 initialCubeScale, initialSphereScale;
+        bool enabledStudyMsaa;
         VideoPlayer video;
         RenderTexture videoTexture;
         bool preparingVideo, fatalLoggingError, ending, drawingAlarmPlayed;
@@ -102,6 +105,10 @@ namespace MotionMind.Study
         void Awake()
         {
             StudyControlInput.Reset();
+            initialCubePosition = cube.transform.localPosition;
+            initialSpherePosition = sphere.transform.localPosition;
+            initialCubeRotation = cube.transform.localRotation;
+            initialSphereRotation = sphere.transform.localRotation;
             initialCubeScale = cube.transform.localScale;
             initialSphereScale = sphere.transform.localScale;
             video = gameObject.AddComponent<VideoPlayer>();
@@ -184,10 +191,20 @@ namespace MotionMind.Study
             // Anchor their parent transforms once, so head motion never drags the stimuli.
             var head = Camera.main;
             if (head == null) throw new InvalidOperationException("The tracked study camera is missing.");
-            var forward = Vector3.ProjectOnPlane(head.transform.forward, Vector3.up).normalized;
+            Vector3 headPosition = head.transform.position;
+            Quaternion headRotation = head.transform.rotation;
+            var rig = head.GetComponentInParent<OVRCameraRig>();
+            var device = InputDevices.GetDeviceAtXRNode(XRNode.Head);
+            if (requiresHeadset && rig != null && rig.trackingSpace != null &&
+                device.TryGetFeatureValue(CommonUsages.devicePosition, out Vector3 trackedPosition) &&
+                device.TryGetFeatureValue(CommonUsages.deviceRotation, out Quaternion trackedRotation)) {
+                headPosition = rig.trackingSpace.TransformPoint(trackedPosition);
+                headRotation = rig.trackingSpace.rotation * trackedRotation;
+            }
+            var forward = Vector3.ProjectOnPlane(headRotation * Vector3.forward, Vector3.up).normalized;
             if (forward.sqrMagnitude < 0.01f) forward = Vector3.forward;
             worldStimuli = new GameObject("World-fixed study stimuli").transform;
-            worldStimuli.position = head.transform.position + forward * 1.8f - Vector3.up * 0.12f;
+            worldStimuli.position = headPosition + forward * 1.8f - Vector3.up * 0.12f;
             worldStimuli.rotation = Quaternion.LookRotation(forward, Vector3.up);
             worldStimuli.localScale = Vector3.one * 0.2f;
 
@@ -195,6 +212,43 @@ namespace MotionMind.Study
             Place(sphere.transform.parent, "SphereParent", new Vector3(-1.2f, 0, 0), 1.4f);
             Place(GameObject.Find("Cylinder")?.transform, "Cylinder", new Vector3(-2.8f, 0, 0), 0.7f);
             Place(GameObject.Find("CapsuleParent")?.transform, "CapsuleParent", new Vector3(2.8f, 0, 0), 1.1f);
+            PlaceParticipantInstructions(head);
+            if (requiresHeadset && QualitySettings.antiAliasing == 0) {
+                QualitySettings.antiAliasing = 2;
+                enabledStudyMsaa = true;
+            }
+            head.allowMSAA = true;
+        }
+
+        void PlaceParticipantInstructions(Camera head)
+        {
+            var canvas = new GameObject("Room-fixed participant instructions", typeof(RectTransform), typeof(Canvas))
+                .GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.WorldSpace;
+            canvas.worldCamera = head;
+            var panel = (RectTransform)canvas.transform;
+            panel.SetParent(worldStimuli, false);
+            panel.localPosition = new Vector3(0, 2.4f, 0);
+            panel.localScale = Vector3.one * 0.006f;
+            panel.sizeDelta = new Vector2(1000, 230);
+
+            PlaceInstructionLabel(phaseLabel, panel, 45, 52, 40);
+            PlaceInstructionLabel(promptLabel, panel, -64, 150, 34);
+        }
+
+        static void PlaceInstructionLabel(Text label, RectTransform panel, float y, float height, int fontSize)
+        {
+            var rect = label.rectTransform;
+            rect.SetParent(panel, false);
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
+            rect.localRotation = Quaternion.identity;
+            rect.localScale = Vector3.one;
+            rect.anchoredPosition3D = new Vector3(0, y, 0);
+            rect.sizeDelta = new Vector2(panel.sizeDelta.x, height);
+            label.alignment = TextAnchor.UpperCenter;
+            label.resizeTextForBestFit = false;
+            label.fontSize = fontSize;
+            label.raycastTarget = false;
         }
 
         void Place(Transform target, string expectedName, Vector3 position, float scale)
@@ -364,8 +418,14 @@ namespace MotionMind.Study
         public void ExecuteIntent(int intentId)
         {
             if (intentId < 1 || intentId > 22) throw new ArgumentOutOfRangeException(nameof(intentId));
-            if (intentId == 15 || intentId == 20) cube.GetComponent<Renderer>().enabled = true;
-            if (intentId == 20) sphere.GetComponent<Renderer>().enabled = true;
+            if (intentId == 15 || intentId == 20) {
+                cube.transform.localScale = Vector3.zero;
+                cube.GetComponent<Renderer>().enabled = true;
+            }
+            if (intentId == 20) {
+                sphere.transform.localScale = Vector3.zero;
+                sphere.GetComponent<Renderer>().enabled = true;
+            }
             cube.ResetTrigger("BackToIdle");
             cube.SetTrigger(StudyReferents.CubeTriggers[intentId - 1]);
             if (intentId >= 18) {
@@ -604,12 +664,20 @@ namespace MotionMind.Study
             // Clear every old action before restoring the original stimulus state.
             foreach (var trigger in StudyReferents.CubeTriggers) cube.ResetTrigger(trigger);
             foreach (var trigger in StudyReferents.SphereTriggers) sphere.ResetTrigger(trigger);
-            cube.SetTrigger("BackToIdle");
-            sphere.SetTrigger("BackSphereIdle");
-            cube.transform.localScale = initialCubeScale;
-            sphere.transform.localScale = initialSphereScale;
+            cube.ResetTrigger("BackToIdle");
+            sphere.ResetTrigger("BackSphereIdle");
+            RestoreIdle(cube, "cubeIdle", initialCubePosition, initialCubeRotation, initialCubeScale);
+            RestoreIdle(sphere, "sphereIdlet", initialSpherePosition, initialSphereRotation, initialSphereScale);
             cube.GetComponent<Renderer>().enabled = !(Protocol.HasTrial && (Protocol.ReferentId == 15 || Protocol.ReferentId == 20));
             sphere.GetComponent<Renderer>().enabled = !(Protocol.HasTrial && Protocol.ReferentId == 20);
+        }
+
+        static void RestoreIdle(Animator animator, string state, Vector3 position, Quaternion rotation, Vector3 scale)
+        {
+            animator.Play(state, 0, 0);
+            animator.Update(0);
+            animator.transform.SetLocalPositionAndRotation(position, rotation);
+            animator.transform.localScale = scale;
         }
 
         void RefreshLabels()
@@ -633,7 +701,7 @@ namespace MotionMind.Study
                     phaseLabel.text = prefix + "Session complete"; promptLabel.text = "Thank you for participating."; return;
                 default: phaseLabel.text = prefix + "Session stopped"; promptLabel.text = "Please wait for the researcher."; return;
             }
-            promptLabel.text = StudyReferents.Prompts[Protocol.ReferentId - 1];
+            promptLabel.text = StudyReferents.DisplayPrompt(Protocol.ReferentId);
         }
 
         void OnVideoPrepared(VideoPlayer player)
@@ -681,6 +749,7 @@ namespace MotionMind.Study
 
         void OnDestroy()
         {
+            if (enabledStudyMsaa && QualitySettings.antiAliasing == 2) QualitySettings.antiAliasing = 0;
             CancelAi();
             if (!ending && Log != null && Protocol.Phase != StudyPhase.Completed && Protocol.Phase != StudyPhase.Aborted) {
                 ending = true;

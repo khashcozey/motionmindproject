@@ -277,7 +277,7 @@ AnimatorStateTransition:
   m_Mute: 0
   m_IsExit: 0
   serializedVersion: 3
-  m_TransitionDuration: 0.004328981
+  m_TransitionDuration: 0
   m_TransitionOffset: 0.0034540389
   m_ExitTime: 1.0064938
   m_HasExitTime: 0
@@ -329,7 +329,7 @@ AnimatorStateTransition:
   m_Mute: 0
   m_IsExit: 0
   serializedVersion: 3
-  m_TransitionDuration: 0.051822513
+  m_TransitionDuration: 0
   m_TransitionOffset: 0.002669035
   m_ExitTime: 1.0040998
   m_HasExitTime: 0
@@ -354,7 +354,7 @@ AnimatorStateTransition:
   m_Mute: 0
   m_IsExit: 0
   serializedVersion: 3
-  m_TransitionDuration: 0.015949309
+  m_TransitionDuration: 0
   m_TransitionOffset: 0.0024280979
   m_ExitTime: 0.9996203
   m_HasExitTime: 0
@@ -581,7 +581,7 @@ AnimatorStateTransition:
   m_Mute: 0
   m_IsExit: 0
   serializedVersion: 3
-  m_TransitionDuration: 0.012000201
+  m_TransitionDuration: 0
   m_TransitionOffset: 0.000000022351744
   m_ExitTime: 1.0199996
   m_HasExitTime: 0
@@ -913,7 +913,7 @@ AnimatorStateTransition:
   m_Mute: 0
   m_IsExit: 0
   serializedVersion: 3
-  m_TransitionDuration: 0.008888885
+  m_TransitionDuration: 0
   m_TransitionOffset: 0.00037042378
   m_ExitTime: 0.9933337
   m_HasExitTime: 0
@@ -1041,7 +1041,7 @@ AnimatorStateTransition:
   m_Mute: 0
   m_IsExit: 0
   serializedVersion: 3
-  m_TransitionDuration: 0.0058312863
+  m_TransitionDuration: 0
   m_TransitionOffset: 0
   m_ExitTime: 1.0004963
   m_HasExitTime: 0
@@ -1425,7 +1425,7 @@ AnimatorStateTransition:
   m_Mute: 0
   m_IsExit: 0
   serializedVersion: 3
-  m_TransitionDuration: 0.037500054
+  m_TransitionDuration: 0
   m_TransitionOffset: 0.0048295557
   m_ExitTime: 1.0238633
   m_HasExitTime: 0
@@ -1946,7 +1946,7 @@ AnimatorStateTransition:
   m_Mute: 0
   m_IsExit: 0
   serializedVersion: 3
-  m_TransitionDuration: 0.0040506124
+  m_TransitionDuration: 0
   m_TransitionOffset: 0.002183563
   m_ExitTime: 1.0017724
   m_HasExitTime: 0
@@ -2046,7 +2046,7 @@ AnimatorStateTransition:
   m_Mute: 0
   m_IsExit: 0
   serializedVersion: 3
-  m_TransitionDuration: 0.017702578
+  m_TransitionDuration: 0
   m_TransitionOffset: 0.0044256677
   m_ExitTime: 0.98830825
   m_HasExitTime: 0
@@ -2385,7 +2385,7 @@ AnimatorStateTransition:
   m_Mute: 0
   m_IsExit: 0
   serializedVersion: 3
-  m_TransitionDuration: 0.025884843
+  m_TransitionDuration: 0
   m_TransitionOffset: 0
   m_ExitTime: 0.98610747
   m_HasExitTime: 0

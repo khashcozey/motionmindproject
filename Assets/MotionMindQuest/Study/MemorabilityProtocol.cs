@@ -182,6 +182,14 @@ namespace MotionMind.Study
             "Destroy both yellow cube and green sphere", "Create two objects at the same time",
             "Enlarge both yellow cube and green sphere", "Shrink both yellow cube and green sphere"
         };
+        public static string DisplayPrompt(int id) => id switch {
+            9 => "Spin yellow cube left",
+            10 => "Spin yellow cube right",
+            11 => "Rotate yellow cube up",
+            12 => "Rotate yellow cube down",
+            _ => Prompts[id - 1]
+        };
+
         public static readonly string[] CubeTriggers = {
             "MoveToRight", "MoveToLeft", "MoveUp", "MoveDown", "MoveTowards", "MoveAway", "RollClockwise", "RollCounterClockwise",
             "YawLeft", "YawRight", "PitchUp", "PitchDown", "Enlarge", "Shrink", "Create", "Destory", "Select",
