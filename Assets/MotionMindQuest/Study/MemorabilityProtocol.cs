@@ -199,7 +199,7 @@ namespace MotionMind.Study
         public static readonly string[] CubeClipNames = {
             "cubeMoveRight", "cubeMoveLeft", "cubeMoveUp", "cubeMoveDown", "cubeMoveTowards", "cubeMoveAway",
             "cubeRollClockwise", "cubeRollCounterClockwise", "cubeYawLeft", "cubeYawRight", "cubePitchUp", "cubePitchDown",
-            "cubeEnlarge", "cubeShrink", "cubeCreate", "cubeDestroy", "cubeSelect", "cubeSelect", "cubeDestroy",
+            "cubeEnlarge", "cubeShrinkSolo", "cubeCreate", "cubeDestroy", "cubeSelect", "cubeSelect", "cubeDestroy",
             "cubeCreate", "cubeEnlarge", "cubeShrink"
         };
         public static readonly string[] SphereClipNames = { "sphereSelect", "sphereDestory", "sphereCreate", "sphereEnlarge", "sphereShrink" };
