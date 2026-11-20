@@ -59,12 +59,17 @@ namespace MotionMind.Editor
             EditorGUILayout.LabelField("Buffered frames", study.Capture.BufferedFrames.ToString());
             if (!string.IsNullOrEmpty(study.Capture.Warning)) EditorGUILayout.HelpBox(study.Capture.Warning, MessageType.Warning);
             if (study.UnaidedObservation == null) {
-                if (GUILayout.Button("Record unaided: incomplete")) study.RecordUnaided("incomplete");
-                if (GUILayout.Button("Record unaided: unsuccessful")) study.RecordUnaided("unsuccessful");
-                if (GUILayout.Button("Record unaided: no attempt")) study.RecordUnaided("no_attempt");
+                using (new EditorGUI.DisabledScope(study.Protocol.Paused || !study.HeadTracked || study.ResponseRecorded)) {
+                    if (GUILayout.Button("Correct")) study.FinishUnaided(GestureEvaluation.Correct);
+                    if (GUILayout.Button("Incomplete / ambiguous — analyze gesture")) study.FinishUnaided(GestureEvaluation.Ambiguous);
+                    if (GUILayout.Button("Incorrect — analyze gesture")) study.FinishUnaided(GestureEvaluation.Incorrect);
+                    if (GUILayout.Button("No gesture")) study.FinishUnaided(GestureEvaluation.NoGesture);
+                }
             } else EditorGUILayout.LabelField("Unaided observation", study.UnaidedObservation);
             if (study.Capture.Frozen == null) {
-                if (GUILayout.Button("Freeze and save preceding gesture attempt")) study.FreezeAttempt();
+                if (study.CanAnalyzeAttempt && !study.ResponseRecorded && !study.Protocol.Paused) {
+                    if (GUILayout.Button("Freeze and save preceding gesture attempt")) study.FreezeAttempt();
+                }
             } else {
                 var attempt = study.Capture.Frozen;
                 EditorGUILayout.LabelField("Attempt", attempt.attemptId + " / " + attempt.provenance);
@@ -77,7 +82,9 @@ namespace MotionMind.Editor
                 }
                 GUILayout.Label(replayTexture, GUILayout.Width(320), GUILayout.Height(240));
                 EditorGUILayout.LabelField("Frame time", attempt.frames[replayIndex].monotonicMs.ToString("F1") + " ms");
-                if (GUILayout.Button("Discard and re-record")) { study.DiscardAttempt(); replayFile = null; replayIndex = 0; replayPlaying = false; }
+                if (!study.ResponseRecorded && !study.PredictedApplied && GUILayout.Button("Discard and re-record")) {
+                    study.DiscardAttempt(); replayFile = null; replayIndex = 0; replayPlaying = false;
+                }
             }
             using (new EditorGUI.DisabledScope(!study.CanAskAi || study.AiResult != null))
                 if (GUILayout.Button("Ask AI: identify intent")) study.AskAi();
@@ -89,12 +96,15 @@ namespace MotionMind.Editor
                 EditorGUILayout.LabelField("Result", result.status == "predicted" ?
                     result.intent_id + " — " + StudyReferents.DisplayPrompt(result.intent_id) : result.status);
                 EditorGUILayout.HelpBox(result.observable_evidence, MessageType.Info);
-                if (result.status == "predicted" && GUILayout.Button("Apply predicted response")) study.ApplyPredictedResponse();
-                if (GUILayout.Button("Dismiss")) study.DismissAi();
+                using (new EditorGUI.DisabledScope(study.Protocol.Paused || !study.HeadTracked || study.ResponseRecorded || study.PredictedApplied)) {
+                    if (result.status == "predicted" && GUILayout.Button("Participant confirmed — apply prediction")) study.ApplyPredictedResponse();
+                    if (GUILayout.Button(result.status == "predicted" ? "Participant rejected prediction" : "Dismiss")) study.DismissAi();
+                }
             }
-            if (!study.ResponseRecorded && study.UnaidedObservation != null) {
-                if (GUILayout.Button("Record attempted trial outcome (no animation)")) study.RecordAssistedOutcome(true);
-                if (GUILayout.Button("Record no-attempt outcome")) study.RecordAssistedOutcome(false);
+            if (!study.ResponseRecorded && study.Evaluation != null && !study.Protocol.Paused && study.AiState != "analyzing") {
+                bool attempted = study.Evaluation != GestureEvaluation.NoGesture;
+                if (GUILayout.Button(attempted ? "Record attempted trial outcome" : "Record no-attempt outcome"))
+                    study.RecordAssistedOutcome(attempted);
             }
         }
 
@@ -197,7 +207,7 @@ namespace MotionMind.Editor
                     configuration.captureFps = EditorGUILayout.IntSlider("Capture FPS", configuration.captureFps, 2, 15);
                     configuration.captureWidth = EditorGUILayout.IntField("Frame width", configuration.captureWidth);
                     configuration.captureHeight = EditorGUILayout.IntField("Frame height", configuration.captureHeight);
-                    configuration.submittedFrameCap = EditorGUILayout.IntSlider("Submitted frame cap", configuration.submittedFrameCap, 2, 24);
+                    configuration.submittedFrameCap = EditorGUILayout.IntSlider("Submitted frame cap", configuration.submittedFrameCap, 2, GestureInference.MaxFrames);
                     EditorGUILayout.LabelField("Reference policy", "none (semantic only)");
                 }
                 configuration.recordingReference = EditorGUILayout.TextField("External video reference", configuration.recordingReference);

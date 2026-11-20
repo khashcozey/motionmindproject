@@ -90,6 +90,16 @@ namespace MotionMind.Editor
                 "Eligible assisted recall can request AI.");
             Check(protocol.Phase == StudyPhase.Training && protocol.configuration.condition == "assisted", "Assisted run starts in training.");
             Reject(() => GestureInference.Prepare(null), "Analysis requires a frozen attempt.");
+            var fullClip = new GestureAttempt {
+                attemptId = "test",
+                frames = Enumerable.Range(0, 64).Select(index =>
+                    new CapturedFrame { monotonicMs = 1000 + 125 * index, jpeg = new byte[] { 1 } }).ToArray()
+            };
+            var fullRequest = GestureInference.Prepare(fullClip, GestureInference.MaxFrames);
+            Check(fullRequest.frames.Length == 64, "Full-buffer submission includes all 64 frames.");
+            Check(fullRequest.frames[0].t_ms == 0 && fullRequest.frames[63].t_ms == 7875,
+                "Full-buffer submission preserves relative timestamps.");
+            Check(GestureInference.Prepare(fullClip).frames.Length == 20, "The default request still samples 20 frames.");
             Check(!GestureInference.Valid(new InferenceEnvelope { requested_model = "chat-latest",
                 result = new InferenceResult { status = "predicted", intent_id = 23 } }), "Out-of-catalog prediction rejected.");
             Check(GestureInference.Valid(new InferenceEnvelope { requested_model = "chat-latest",
