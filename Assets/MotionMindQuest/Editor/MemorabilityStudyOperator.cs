@@ -10,6 +10,10 @@ namespace MotionMind.Editor
     {
         StudyConfiguration configuration = new StudyConfiguration { pairId = "", runId = "" };
         string note = "";
+        string obsPassword = "", invalidReason = "";
+        string researchRoot = EditorPrefs.GetString("MotionMind.ResearchDataDirectory", "");
+        KeyCode recordingStartKey = (KeyCode)EditorPrefs.GetInt("MotionMind.ObsStartKey", (int)KeyCode.F8);
+        KeyCode recordingStopKey = (KeyCode)EditorPrefs.GetInt("MotionMind.ObsStopKey", (int)KeyCode.F9);
         Vector2 scroll;
         int replayIndex;
         Texture2D replayTexture;
@@ -37,8 +41,55 @@ namespace MotionMind.Editor
 
         void OnGUI()
         {
+            if (Event.current.type == EventType.KeyDown && EditorApplication.isPlaying) {
+                var live = UnityEngine.Object.FindObjectOfType<MemorabilityStudyController>();
+                if (live != null && live.Protocol != null) {
+                    if (Event.current.keyCode == recordingStartKey && live.Recording.CanStart) { live.Recording.StartRecording(); Event.current.Use(); }
+                    else if (Event.current.keyCode == recordingStopKey && live.Recording.CanStop) { live.Recording.StopAndSave(); Event.current.Use(); }
+                }
+            }
             scroll = EditorGUILayout.BeginScrollView(scroll);
             try { Draw(); } finally { EditorGUILayout.EndScrollView(); }
+        }
+
+        void DrawRecording(MemorabilityStudyController study)
+        {
+            var recording = study.Recording;
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Gesture Recording — OBS WebSocket v5", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("Research Data Directory", study.Protocol.configuration.researchDataDirectory == "" ?
+                Path.Combine(Application.persistentDataPath, "MemorabilitySessions") : study.Protocol.configuration.researchDataDirectory);
+            recording.Endpoint = EditorGUILayout.TextField("OBS endpoint", recording.Endpoint);
+            obsPassword = EditorGUILayout.PasswordField("OBS password", obsPassword);
+            EditorGUILayout.BeginHorizontal();
+            using (new EditorGUI.DisabledScope(recording.Busy || recording.ConnectionStatus == "Connected"))
+                if (GUILayout.Button("Connect OBS")) recording.Connect(obsPassword);
+            using (new EditorGUI.DisabledScope(recording.Busy || recording.BlocksTrial || recording.ConnectionStatus != "Connected"))
+                if (GUILayout.Button("Disconnect OBS")) recording.Disconnect();
+            EditorGUILayout.EndHorizontal();
+            EditorGUILayout.LabelField("Connection", recording.ConnectionStatus);
+            EditorGUILayout.LabelField("Recording", recording.RecordingStatus);
+            EditorGUILayout.LabelField("Duration", TimeSpan.FromSeconds(recording.Duration).ToString(@"hh\:mm\:ss"));
+            EditorGUILayout.LabelField("Current attempt", recording.CurrentAttemptNumber.ToString());
+            EditorGUILayout.SelectableLabel("Last saved video: " + (recording.LastSavedFile ?? "None"), GUILayout.Height(34));
+            if (!string.IsNullOrEmpty(recording.Error)) EditorGUILayout.HelpBox(recording.Error, MessageType.Error);
+            EditorGUILayout.BeginHorizontal();
+            using (new EditorGUI.DisabledScope(!recording.CanStart))
+                if (GUILayout.Button("Start Recording (" + recordingStartKey + ")")) recording.StartRecording();
+            using (new EditorGUI.DisabledScope(!recording.CanStop))
+                if (GUILayout.Button("Stop & Save (" + recordingStopKey + ")")) recording.StopAndSave();
+            EditorGUILayout.EndHorizontal();
+            EditorGUILayout.BeginHorizontal();
+            using (new EditorGUI.DisabledScope(string.IsNullOrEmpty(recording.LastSavedFile) || !File.Exists(recording.LastSavedFile)))
+                if (GUILayout.Button("Preview Recording")) EditorUtility.OpenWithDefaultApp(recording.LastSavedFile);
+            using (new EditorGUI.DisabledScope(!recording.CanRetry))
+                if (GUILayout.Button("Record Another Attempt")) recording.RecordAnotherAttempt();
+            EditorGUILayout.EndHorizontal();
+            invalidReason = EditorGUILayout.TextField("Invalid reason", invalidReason);
+            using (new EditorGUI.DisabledScope(!recording.CanFlagInvalid || string.IsNullOrWhiteSpace(invalidReason)))
+                if (GUILayout.Button("Flag Recording as Invalid")) { recording.FlagInvalid(invalidReason); invalidReason = ""; }
+            using (new EditorGUI.DisabledScope(string.IsNullOrEmpty(recording.RecordingFolder) || !Directory.Exists(recording.RecordingFolder)))
+                if (GUILayout.Button("Open Recording Folder")) EditorUtility.RevealInFinder(recording.RecordingFolder);
         }
 
 
@@ -201,11 +252,37 @@ namespace MotionMind.Editor
                     EditorGUILayout.LabelField("Reference policy", "none (semantic only)");
                 }
                 configuration.recordingReference = EditorGUILayout.TextField("External video reference", configuration.recordingReference);
-                EditorGUILayout.HelpBox("Start external gesture video/audio recording before beginning. This app writes event markers and coding templates, not participant video or automatic recall scores.", MessageType.Info);
-                if (GUILayout.Button("Begin participant session")) {
-                    QuestCameraPreview.StopForStudySession();
-                    study.Begin(configuration);
+                researchRoot = EditorGUILayout.TextField("Research Data Directory", researchRoot);
+                if (GUILayout.Button("Browse Storage Location")) {
+                    var chosen = EditorUtility.OpenFolderPanel("Research Data Directory", researchRoot, "");
+                    if (!string.IsNullOrEmpty(chosen)) researchRoot = chosen;
                 }
+                string shownRoot = string.IsNullOrWhiteSpace(researchRoot) ?
+                    Path.Combine(Application.persistentDataPath, "MemorabilitySessions") : researchRoot;
+                using (new EditorGUI.DisabledScope(!Directory.Exists(shownRoot)))
+                    if (GUILayout.Button("Open Research Data Directory")) EditorUtility.RevealInFinder(shownRoot);
+                EditorPrefs.SetString("MotionMind.ResearchDataDirectory", researchRoot);
+                configuration.researchDataDirectory = researchRoot;
+                if (configuration.pilot) configuration.recordGestures = EditorGUILayout.Toggle("Record gestures with OBS", configuration.recordGestures);
+                else configuration.recordGestures = true;
+                recordingStartKey = (KeyCode)EditorGUILayout.EnumPopup("Start recording key", recordingStartKey);
+                recordingStopKey = (KeyCode)EditorGUILayout.EnumPopup("Stop recording key", recordingStopKey);
+                if (recordingStartKey == recordingStopKey || recordingStartKey == KeyCode.UpArrow || recordingStopKey == KeyCode.UpArrow ||
+                    recordingStartKey == KeyCode.RightArrow || recordingStopKey == KeyCode.RightArrow)
+                    EditorGUILayout.HelpBox("Choose different recording keys; Up/Right Arrow are reserved for study controls.", MessageType.Error);
+                else {
+                    EditorPrefs.SetInt("MotionMind.ObsStartKey", (int)recordingStartKey);
+                    EditorPrefs.SetInt("MotionMind.ObsStopKey", (int)recordingStopKey);
+                }
+                EditorGUILayout.HelpBox("Configure OBS to capture the physical gesture camera. Connect OBS after beginning the session; recordings are copied to the selected research directory.", MessageType.Info);
+                bool shortcutConflict = recordingStartKey == recordingStopKey ||
+                    recordingStartKey == KeyCode.UpArrow || recordingStopKey == KeyCode.UpArrow ||
+                    recordingStartKey == KeyCode.RightArrow || recordingStopKey == KeyCode.RightArrow;
+                using (new EditorGUI.DisabledScope(shortcutConflict))
+                    if (GUILayout.Button("Begin participant session")) {
+                        QuestCameraPreview.StopForStudySession();
+                        study.Begin(configuration);
+                    }
                 return;
             }
 
@@ -220,6 +297,7 @@ namespace MotionMind.Editor
             EditorGUILayout.LabelField("Head tracking", study.HeadTracked ? "Ready" : "Not tracked");
             EditorGUILayout.SelectableLabel(study.Log.directory, GUILayout.Height(36));
             if (GUILayout.Button("Open session folder")) EditorUtility.RevealInFinder(study.Log.directory);
+            DrawRecording(study);
             if (protocol.HasTrial) {
                 EditorGUILayout.LabelField("Trial / referent", (protocol.TrialIndex + 1) + " of 22 / " + protocol.ReferentId);
                 EditorGUILayout.HelpBox(StudyReferents.DisplayPrompt(protocol.ReferentId), MessageType.None);

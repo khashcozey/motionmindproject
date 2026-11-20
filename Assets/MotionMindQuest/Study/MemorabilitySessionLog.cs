@@ -9,6 +9,17 @@ using UnityEngine;
 namespace MotionMind.Study
 {
     [Serializable]
+    public sealed class GestureRecordingRecord
+    {
+        public string recordingId, participantId, sessionId, runId, condition, source, phase, attemptId;
+        public int block, trial, referentId, attemptNumber;
+        public string startRequestedUtc, startedUtc, stopRequestedUtc, stoppedUtc;
+        public double durationSeconds;
+        public long fileSize;
+        public string originalObsPath, relativePath, status, validity = "unreviewed", error;
+    }
+
+    [Serializable]
     public class GestureTutorial
     {
         public string source;
@@ -84,7 +95,8 @@ namespace MotionMind.Study
             pilot = protocol.configuration.pilot;
             startedAt = now;
             sessionId = DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffZ", Invariant) + "_" + Guid.NewGuid().ToString("N");
-            directory = Path.Combine(outputRoot ?? Path.Combine(Application.persistentDataPath, "MemorabilitySessions"), sessionId);
+            directory = Path.Combine(outputRoot ?? Path.Combine(Application.persistentDataPath, "MemorabilitySessions"),
+                outputRoot == null ? sessionId : "Session_" + sessionId);
             Directory.CreateDirectory(directory);
             var manifest = new Manifest {
                 sessionId = sessionId, startedUtc = DateTime.UtcNow.ToString("O", Invariant),
@@ -106,6 +118,8 @@ namespace MotionMind.Study
                 "sequence,session_id,participant_id,pilot,timestamp_utc,elapsed_seconds,block,source,phase,trial_index,referent_id,event,note\n", new UTF8Encoding(false));
             File.WriteAllText(Path.Combine(directory, "woz-events.csv"),
                 "session_id,participant_id,timestamp_utc,elapsed_seconds,block,source,phase,trial_index,event,requested_action_id,gesture_evaluation,attempt_status,executed_action_id\n", new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(directory, "recordings.csv"),
+                "recording_id,participant_id,session_id,run_id,condition,source,block,phase,trial_number,referent_id,attempt_number,attempt_id,event,timestamp_utc,start_requested_utc,started_utc,stop_requested_utc,stopped_utc,duration_seconds,file_size,original_obs_path,session_relative_path,status,validity,error\n", new UTF8Encoding(false));
             WriteCodingTemplate(protocol);
             Append("session_started", protocol, now);
         }
@@ -129,6 +143,18 @@ namespace MotionMind.Study
                 evaluation?.ToString() ?? "", attemptStatus ?? (evaluation == null ? "" : evaluation == GestureEvaluation.NoGesture ? "not_attempted" : "attempted"),
                 executedId == 0 ? "" : executedId.ToString(Invariant) };
             File.AppendAllText(Path.Combine(directory, "woz-events.csv"), Row(fields), new UTF8Encoding(false));
+        }
+
+        public void AppendRecording(string eventName, GestureRecordingRecord record)
+        {
+            string[] fields = { record.recordingId, record.participantId, record.sessionId, record.runId,
+                record.condition, record.source, record.block.ToString(Invariant), record.phase,
+                record.trial.ToString(Invariant), record.referentId.ToString(Invariant),
+                record.attemptNumber.ToString(Invariant), record.attemptId, eventName, DateTime.UtcNow.ToString("O", Invariant),
+                record.startRequestedUtc, record.startedUtc, record.stopRequestedUtc, record.stoppedUtc,
+                record.durationSeconds.ToString("F3", Invariant), record.fileSize.ToString(Invariant),
+                record.originalObsPath, record.relativePath, record.status, record.validity, record.error };
+            File.AppendAllText(Path.Combine(directory, "recordings.csv"), Row(fields), new UTF8Encoding(false));
         }
 
         void WriteCodingTemplate(MemorabilityProtocol protocol)

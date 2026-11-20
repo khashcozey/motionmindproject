@@ -19,10 +19,36 @@ namespace MotionMind.Editor
             assertions = 0;
             CheckProtocol();
             CheckRecordsAndMaterials();
+            CheckRecordingStorage();
             CheckScene();
             CheckMotionClips();
             CheckAssistanceGuards();
             Debug.Log("MOTIONMIND_MEMORABILITY_CHECKS_OK: " + assertions + " assertions; 594 trial opportunities across all three counterbalance groups.");
+        }
+
+        static void CheckRecordingStorage()
+        {
+            Check(ObsV5Client.Authentication("supersecretpassword",
+                "lM1GncleQOaCu9lT1yeUZhFYnqhsLLP1G5lAGo3ixaI=",
+                "+IxH4CnCiqpX1rM9scsNynZzbOe4KhDeYcTNS3PDaeY=") ==
+                "1Ct943GAT+6YQUUX47Ia/ncufilbe6+oD6lY+5kaCu4=", "OBS v5 authentication must match the independently calculated challenge response.");
+            string root = Path.Combine(Path.GetTempPath(), "MotionMindRecordingChecks", Guid.NewGuid().ToString("N"));
+            ResearchStorage.PrepareRoot(root);
+            string session = Path.Combine(root, "P001", "Baseline", "Session_test");
+            var record = new GestureRecordingRecord { participantId = "P001", source = "UD", phase = "Training",
+                trial = 1, referentId = 18, attemptNumber = 1 };
+            string original = Path.Combine(root, "obs-original.mkv");
+            File.WriteAllBytes(original, new byte[] { 1, 2, 3, 4 });
+            string destination = ResearchStorage.Destination(session, record, original);
+            Check(destination.EndsWith("P001_UD_Training_T001_R18_A001.mkv"), "Recording filename must use locked trial and attempt IDs.");
+            ResearchStorage.CopyVerified(original, destination);
+            Check(File.Exists(original) && File.ReadAllBytes(destination).SequenceEqual(File.ReadAllBytes(original)),
+                "Verified copy must preserve the OBS original and the exact bytes.");
+            Reject(() => ResearchStorage.CopyVerified(original, destination), "An existing recording must never be overwritten.");
+            record.attemptNumber++;
+            Check(ResearchStorage.Destination(session, record, original) != destination, "Repeated recordings need unique attempt names.");
+            Reject(() => ResearchStorage.CopyVerified(Path.Combine(root, "missing.mkv"),
+                ResearchStorage.Destination(session, record, original)), "Missing OBS output must not be marked saved.");
         }
 
         static void CheckMotionClips()
@@ -177,6 +203,15 @@ namespace MotionMind.Editor
                 Check(rows[2][3] == "true", "Pilot events must be explicitly identified.");
                 var coding = ReadCsv(Path.Combine(log.directory, "recall-coding.csv"));
                 Check(coding.Count == 67 && coding.Skip(1).All(row => row.Length == 12 && row[8] == "" && row[9] == ""), "Coding export must contain 66 recall rows with blank scores, not invented correctness.");
+                var recording = new GestureRecordingRecord { recordingId = "rec1", participantId = protocol.configuration.participantId,
+                    sessionId = log.sessionId, runId = "run1", condition = "baseline", source = "UD", phase = "Training",
+                    block = 1, trial = 1, referentId = 18, attemptNumber = 1, attemptId = "attempt1",
+                    originalObsPath = "C:/OBS/original.mkv", relativePath = "Recordings/UD/Training/example.mkv", status = "saved" };
+                log.AppendRecording("saved", recording);
+                var recordingRows = ReadCsv(Path.Combine(log.directory, "recordings.csv"));
+                Check(recordingRows.Count == 2 && recordingRows.All(row => row.Length == 25) &&
+                    recordingRows[1][0] == "rec1" && recordingRows[1][21].Contains("Recordings/UD/Training"),
+                    "Recording CSV must preserve the locked attempt and session-relative path.");
                 log.AppendWoZ("gesture_evaluated", protocol, 10.25, GestureEvaluation.Incorrect, 0);
                 log.AppendWoZ("action_executed", protocol, 10.5, GestureEvaluation.Incorrect, 2);
                 var woz = ReadCsv(Path.Combine(log.directory, "woz-events.csv"));

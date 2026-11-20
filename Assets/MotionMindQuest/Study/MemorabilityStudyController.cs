@@ -20,6 +20,7 @@ namespace MotionMind.Study
         public MemorabilitySessionLog Log { get; private set; }
         public string Error { get; private set; }
         public bool ResponseRecorded { get; private set; }
+        public ObsGestureRecording Recording { get; private set; }
         public GestureEvaluation? Evaluation { get; private set; }
         public bool GestureCreated { get; private set; }
         public bool NoGestureCreated { get; private set; }
@@ -32,9 +33,9 @@ namespace MotionMind.Study
             Evaluation == null ? "" : Evaluation == GestureEvaluation.NoGesture ? "not_attempted" : "attempted" : GesturePerformed ? "performed" : "";
         public int ExecutedIntentId { get; private set; }
         public bool AnimationPending { get; private set; }
-        public bool CanResetObjects => Protocol != null && Protocol.HasTrial && !Protocol.Paused && AnimationPending && AnimationFinished;
-        public bool CanAdvanceTrial => Protocol != null && Protocol.HasTrial && !Protocol.Paused && ResponseRecorded && AnimationFinished;
-        public bool CanManualRespond => Protocol != null && Protocol.CanRecordResponse && !ResponseRecorded && !PredictedApplied && !AnimationPending && HeadTracked &&
+        public bool CanResetObjects => Protocol != null && Protocol.HasTrial && !Protocol.Paused && AnimationPending && AnimationFinished && !Recording.BlocksTrial;
+        public bool CanAdvanceTrial => Protocol != null && Protocol.HasTrial && !Protocol.Paused && ResponseRecorded && AnimationFinished && !Recording.BlocksTrial;
+        public bool CanManualRespond => Protocol != null && Protocol.CanRecordResponse && !ResponseRecorded && !PredictedApplied && !AnimationPending && !Recording.BlocksTrial && HeadTracked &&
             !(Protocol.configuration.condition == "assisted" && Protocol.Phase == StudyPhase.Recall && UnaidedObservation == null) &&
             !(Protocol.configuration.condition == "assisted" && Protocol.Phase == StudyPhase.Recall && AiState == "analyzing");
         public GestureCapture Capture { get; private set; } = new GestureCapture();
@@ -47,7 +48,7 @@ namespace MotionMind.Study
         public bool PredictedApplied { get; private set; }
         public bool CanAskAi => Protocol != null && GestureInference.Eligible(Protocol.configuration, Protocol.Phase,
             Protocol.Paused, ResponseRecorded, !string.IsNullOrEmpty(UnaidedObservation),
-            Capture.Frozen != null, AiState == "analyzing", PredictedApplied);
+            Capture.Frozen != null, AiState == "analyzing", PredictedApplied) && !Recording.BlocksTrial;
         int trialEpoch;
         Coroutine pending;
         AiAudit audit;
@@ -104,6 +105,7 @@ namespace MotionMind.Study
         void Awake()
         {
             StudyControlInput.Reset();
+            Recording = gameObject.AddComponent<ObsGestureRecording>();
             initialCubePosition = cube.transform.localPosition;
             initialSpherePosition = sphere.transform.localPosition;
             initialCubeRotation = cube.transform.localRotation;
@@ -171,9 +173,12 @@ namespace MotionMind.Study
                     materials.ValidateMeasuredSession();
                 }
                 var protocol = new MemorabilityProtocol(configuration);
-                var log = new MemorabilitySessionLog(protocol, materials, Now, SessionOutputRoot);
+                string outputRoot = SessionOutputRoot ?? Path.Combine(ResearchStorage.PrepareRoot(configuration.researchDataDirectory),
+                    ResearchStorage.SafeId(configuration.participantId), configuration.condition == "assisted" ? "LLM_Assisted" : "Baseline");
+                var log = new MemorabilitySessionLog(protocol, materials, Now, outputRoot);
                 Protocol = protocol;
                 Log = log;
+                Recording.BeginSession(log, protocol, this);
                 PlaceWorldStimuli();
                 Capture.BufferSeconds = configuration.captureSeconds;
                 Capture.FrameRate = configuration.captureFps;
@@ -416,6 +421,7 @@ namespace MotionMind.Study
 
         public void ExecuteIntent(int intentId)
         {
+            if (Recording.BlocksTrial) throw new InvalidOperationException("Stop and save the OBS recording before animating objects.");
             if (intentId < 1 || intentId > 22) throw new ArgumentOutOfRangeException(nameof(intentId));
             if (intentId == 15 || intentId == 20) {
                 cube.transform.localScale = Vector3.zero;
@@ -534,7 +540,7 @@ namespace MotionMind.Study
         public void RecordAssistedOutcome(bool attempted)
         {
             Act(() => {
-                if (Protocol == null || Protocol.Phase != StudyPhase.Recall || Protocol.configuration.condition != "assisted" || ResponseRecorded ||
+                if (Protocol == null || Protocol.Phase != StudyPhase.Recall || Protocol.configuration.condition != "assisted" || ResponseRecorded || Recording.BlocksTrial ||
                     string.IsNullOrEmpty(UnaidedObservation)) throw new InvalidOperationException("Record unaided observation first.");
                 if (AiState == "analyzing") throw new InvalidOperationException("Cancel or wait for analysis first.");
                 if (Evaluation != null && attempted == (Evaluation == GestureEvaluation.NoGesture))
@@ -559,6 +565,7 @@ namespace MotionMind.Study
         {
             Act(() => {
                 RequireSession();
+                if (Recording.BlocksTrial) throw new InvalidOperationException("Stop and save OBS recording before advancing.");
                 Log.Append("advance_requested", Protocol, Now);
                 if (Protocol.HasTrial) {
                     if (!CanAdvanceTrial) throw new InvalidOperationException("Record an evaluation and response, then wait for the object animation before advancing.");
@@ -590,6 +597,12 @@ namespace MotionMind.Study
         public void AddNote(string note) { Act(() => { RequireSession(); Log.Append("researcher_note", Protocol, Now, note); }); }
 
         public void Abort()
+        {
+            if (Recording.BlocksTrial) { StartCoroutine(Recording.StopForAbort(CompleteAbort)); return; }
+            CompleteAbort();
+        }
+
+        void CompleteAbort()
         {
             Act(() => {
                 RequireSession();

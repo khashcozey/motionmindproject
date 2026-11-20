@@ -23,6 +23,8 @@ namespace MotionMind.Study
         public bool approvedExternalProcessing;
         public int captureSeconds = 8, captureFps = 8, captureWidth = 640, captureHeight = 480, submittedFrameCap = 20;
         public string referencePolicy = "none";
+        public string researchDataDirectory = "";
+        public bool recordGestures = true;
     }
 
     [Serializable]
@@ -76,7 +78,8 @@ namespace MotionMind.Study
                 approvedExternalProcessing = config.approvedExternalProcessing,
                 captureSeconds = config.captureSeconds, captureFps = config.captureFps,
                 captureWidth = config.captureWidth, captureHeight = config.captureHeight,
-                submittedFrameCap = config.submittedFrameCap, referencePolicy = config.referencePolicy
+                submittedFrameCap = config.submittedFrameCap, referencePolicy = config.referencePolicy,
+                researchDataDirectory = config.researchDataDirectory, recordGestures = config.recordGestures
             };
             // Table II: each condition occupies each block position once.
             GestureSource[][] groups = {
