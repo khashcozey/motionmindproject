@@ -11,6 +11,11 @@ namespace MotionMind.Editor
         StudyConfiguration configuration = new StudyConfiguration { pairId = "", runId = "" };
         string note = "";
         string obsPassword = "", invalidReason = "";
+        int manualRecordingIndex, manualPredictionIndex;
+        string displayedTrialKey, selectedRecordingId;
+        bool showRecordingSettings = true, showSessionDetails, showRecordingRecovery, showAssistanceRecovery, showLegacyCapture;
+        string manualResponse = "", manualModel = "ChatGPT Plus", manualReason = "", manualConfidence = "Medium";
+        string ffmpegPath = EditorPrefs.GetString("MotionMind.FfmpegExecutable", "");
         string researchRoot = EditorPrefs.GetString("MotionMind.ResearchDataDirectory", "");
         KeyCode recordingStartKey = (KeyCode)EditorPrefs.GetInt("MotionMind.ObsStartKey", (int)KeyCode.F8);
         KeyCode recordingStopKey = (KeyCode)EditorPrefs.GetInt("MotionMind.ObsStopKey", (int)KeyCode.F9);
@@ -56,22 +61,36 @@ namespace MotionMind.Editor
         {
             var recording = study.Recording;
             EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Gesture Recording — OBS WebSocket v5", EditorStyles.boldLabel);
-            EditorGUILayout.LabelField("Research Data Directory", study.Protocol.configuration.researchDataDirectory == "" ?
-                Path.Combine(Application.persistentDataPath, "MemorabilitySessions") : study.Protocol.configuration.researchDataDirectory);
-            recording.Endpoint = EditorGUILayout.TextField("OBS endpoint", recording.Endpoint);
-            obsPassword = EditorGUILayout.PasswordField("OBS password", obsPassword);
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            EditorGUILayout.LabelField("1  •  Record gesture", EditorStyles.boldLabel);
+            showRecordingSettings = EditorGUILayout.Foldout(showRecordingSettings, "OBS connection and storage", true);
+            if (showRecordingSettings) {
+                EditorGUILayout.LabelField("Research Data Directory", study.Protocol.configuration.researchDataDirectory == "" ?
+                    Path.Combine(Application.persistentDataPath, "MemorabilitySessions") : study.Protocol.configuration.researchDataDirectory);
+                recording.Endpoint = EditorGUILayout.TextField("OBS endpoint", recording.Endpoint);
+                obsPassword = EditorGUILayout.PasswordField("OBS password", obsPassword);
             EditorGUILayout.BeginHorizontal();
             using (new EditorGUI.DisabledScope(recording.Busy || recording.ConnectionStatus == "Connected"))
                 if (GUILayout.Button("Connect OBS")) recording.Connect(obsPassword);
             using (new EditorGUI.DisabledScope(recording.Busy || recording.BlocksTrial || recording.ConnectionStatus != "Connected"))
                 if (GUILayout.Button("Disconnect OBS")) recording.Disconnect();
             EditorGUILayout.EndHorizontal();
+                ffmpegPath = EditorGUILayout.TextField("FFmpeg executable", ffmpegPath);
+                if (GUILayout.Button("Select ffmpeg.exe")) {
+                    var selected = EditorUtility.OpenFilePanel("Select ffmpeg.exe", Path.GetDirectoryName(ffmpegPath) ?? "", "exe");
+                    if (!string.IsNullOrEmpty(selected)) ffmpegPath = selected;
+                }
+                EditorPrefs.SetString("MotionMind.FfmpegExecutable", ffmpegPath);
+                study.ManualLlm.FfmpegExecutable = ffmpegPath;
+                if (ManualLlmAssistance.ResolveFfmpeg(ffmpegPath, Environment.GetEnvironmentVariable("PATH")) == null)
+                    EditorGUILayout.HelpBox("MKV preparation needs FFmpeg. Install the Windows FFmpeg build, add its bin folder to PATH and restart Unity, or select ffmpeg.exe above. MP4 recordings can be copied without FFmpeg.", MessageType.Info);
+            }
             EditorGUILayout.LabelField("Connection", recording.ConnectionStatus);
             EditorGUILayout.LabelField("Recording", recording.RecordingStatus);
             EditorGUILayout.LabelField("Duration", TimeSpan.FromSeconds(recording.Duration).ToString(@"hh\:mm\:ss"));
             EditorGUILayout.LabelField("Current attempt", recording.CurrentAttemptNumber.ToString());
-            EditorGUILayout.SelectableLabel("Last saved video: " + (recording.LastSavedFile ?? "None"), GUILayout.Height(34));
+            EditorGUILayout.LabelField("Last saved", recording.LastFinalized == null ? "None" :
+                "Attempt " + recording.LastFinalized.attemptNumber + " — " + Path.GetFileName(recording.LastSavedFile));
             if (!string.IsNullOrEmpty(recording.Error)) EditorGUILayout.HelpBox(recording.Error, MessageType.Error);
             EditorGUILayout.BeginHorizontal();
             using (new EditorGUI.DisabledScope(!recording.CanStart))
@@ -85,75 +104,116 @@ namespace MotionMind.Editor
             using (new EditorGUI.DisabledScope(!recording.CanRetry))
                 if (GUILayout.Button("Record Another Attempt")) recording.RecordAnotherAttempt();
             EditorGUILayout.EndHorizontal();
+            showRecordingRecovery = EditorGUILayout.Foldout(showRecordingRecovery, "Recording recovery and files", true);
+            if (showRecordingRecovery) {
             invalidReason = EditorGUILayout.TextField("Invalid reason", invalidReason);
             using (new EditorGUI.DisabledScope(!recording.CanFlagInvalid || string.IsNullOrWhiteSpace(invalidReason)))
                 if (GUILayout.Button("Flag Recording as Invalid")) { recording.FlagInvalid(invalidReason); invalidReason = ""; }
             using (new EditorGUI.DisabledScope(string.IsNullOrEmpty(recording.RecordingFolder) || !Directory.Exists(recording.RecordingFolder)))
                 if (GUILayout.Button("Open Recording Folder")) EditorUtility.RevealInFinder(recording.RecordingFolder);
+            }
+            EditorGUILayout.EndVertical();
         }
 
 
-        void DrawAssistance(MemorabilityStudyController study)
+        void DrawManualLlm(MemorabilityStudyController study)
         {
+            var manual = study.ManualLlm;
+            manual.FfmpegExecutable = ffmpegPath;
             EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Assisted recall", EditorStyles.boldLabel);
-            EditorGUILayout.LabelField("Camera", study.Capture.Source?.Status ?? "Not initialized");
-            EditorGUILayout.LabelField("Backend", study.BackendStatus);
-            study.BackendUrl = EditorGUILayout.TextField("PC backend", study.BackendUrl);
-            if (GUILayout.Button("Check backend readiness")) study.CheckBackend();
-            if (study.Capture.Source != null && !study.Capture.Source.Ready && GUILayout.Button("OFFLINE TEST: select recorded JPG folder")) {
-                var path = EditorUtility.OpenFolderPanel("Replay frames (offline testing only)", "", "");
-                if (!string.IsNullOrEmpty(path)) try { study.Capture.UseReplay(path); } catch (Exception e) { Debug.LogError(e.Message); }
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            EditorGUILayout.LabelField("3  •  Manual LLM assistance", EditorStyles.boldLabel);
+            if (study.Evaluation == null) EditorGUILayout.HelpBox("First save the gesture, then record the human recall evaluation above.", MessageType.Info);
+            EditorGUILayout.LabelField("Status", manual.Status);
+            EditorGUILayout.LabelField("Prediction", manual.PredictionRecorded ?
+                (manual.PredictedId == 0 ? "Uncertain" : manual.PredictedId + " — " + ManualLlmAssistanceLabel(manual.PredictedId)) : "Pending");
+            EditorGUILayout.LabelField("Feedback", manual.FeedbackVisible ? "Visible" : "Hidden");
+            EditorGUILayout.LabelField("Object response", study.ResponseRecorded ? (study.ExecutedIntentId == 0 ? "None" : study.ExecutedIntentId.ToString()) : "Pending");
+            var attempts = study.Recording.CurrentTrialSavedAttempts;
+            string[] labels = new string[attempts.Count];
+            for (int i = 0; i < attempts.Count; i++) labels[i] = "Attempt " + attempts[i].attemptNumber + " — " + attempts[i].recordingId;
+            if (attempts.Count > 0) {
+                int selected = -1;
+                for (int i = 0; i < attempts.Count; i++) if (attempts[i].recordingId == selectedRecordingId) selected = i;
+                if (selected < 0) selected = attempts.Count - 1;
+                manualRecordingIndex = EditorGUILayout.Popup("Saved attempt", selected, labels);
+                selectedRecordingId = attempts[manualRecordingIndex].recordingId;
             }
-            var preview = study.Capture.Preview;
-            if (preview != null) GUILayout.Label(preview, GUILayout.Width(320), GUILayout.Height(240));
-            EditorGUILayout.LabelField("Buffered frames", study.Capture.BufferedFrames.ToString());
-            if (!string.IsNullOrEmpty(study.Capture.Warning)) EditorGUILayout.HelpBox(study.Capture.Warning, MessageType.Warning);
-            if (study.UnaidedObservation == null) {
-                if (GUILayout.Button("Record unaided: incomplete")) study.RecordUnaided("incomplete");
-                if (GUILayout.Button("Record unaided: unsuccessful")) study.RecordUnaided("unsuccessful");
-                if (GUILayout.Button("Record unaided: no attempt")) study.RecordUnaided("no_attempt");
-            } else EditorGUILayout.LabelField("Unaided observation", study.UnaidedObservation);
-            if (study.Capture.Frozen == null) {
-                if (GUILayout.Button("Freeze and save preceding gesture attempt")) study.FreezeAttempt();
-            } else {
-                var attempt = study.Capture.Frozen;
-                EditorGUILayout.LabelField("Attempt", attempt.attemptId + " / " + attempt.provenance);
-                replayIndex = EditorGUILayout.IntSlider("Replay frame", replayIndex, 0, attempt.frames.Length - 1);
-                if (GUILayout.Button(replayPlaying ? "Pause replay" : "Play replay")) replayPlaying = !replayPlaying;
-                var file = Path.Combine(study.Log.directory, "attempts", attempt.attemptId, attempt.frames[replayIndex].file);
-                if (file != replayFile) {
-                    if (replayTexture == null) replayTexture = new Texture2D(2, 2);
-                    replayTexture.LoadImage(File.ReadAllBytes(file)); replayFile = file;
+            else EditorGUILayout.HelpBox("No finalized recording for this trial.", MessageType.Info);
+            using (new EditorGUI.DisabledScope(!manual.CanPrepare || attempts.Count == 0))
+                if (GUILayout.Button("Prepare Video for ChatGPT")) {
+                    try { manual.Prepare(attempts[manualRecordingIndex]); }
+                    catch (Exception error) { EditorUtility.DisplayDialog("Video preparation unavailable", error.Message, "OK"); }
                 }
-                GUILayout.Label(replayTexture, GUILayout.Width(320), GUILayout.Height(240));
-                EditorGUILayout.LabelField("Frame time", attempt.frames[replayIndex].monotonicMs.ToString("F1") + " ms");
-                if (GUILayout.Button("Discard and re-record")) { study.DiscardAttempt(); replayFile = null; replayIndex = 0; replayPlaying = false; }
+            if (!string.IsNullOrEmpty(manual.Error)) EditorGUILayout.HelpBox(manual.Error, MessageType.Error);
+            if (!string.IsNullOrEmpty(manual.PreparedPath)) {
+                EditorGUILayout.SelectableLabel(manual.PreparedPath, GUILayout.Height(32));
+                if (GUILayout.Button("Open Prepared Video Folder")) EditorUtility.RevealInFinder(Path.GetDirectoryName(manual.PreparedPath));
+                if (GUILayout.Button("Open Prepared Video")) EditorUtility.OpenWithDefaultApp(manual.PreparedPath);
+                EditorGUILayout.HelpBox("Preview the entire clip. Confirm it is suitable under the approved protocol and contains no visible target gesture, task label, object response, or identifying information.", MessageType.Warning);
+                using (new EditorGUI.DisabledScope(manual.VideoReviewed))
+                    if (GUILayout.Button("Confirm video reviewed and suitable for upload")) manual.ConfirmVideoReview();
+                if (manual.VideoReviewed) EditorGUILayout.LabelField("Video review", "Confirmed and logged");
             }
-            using (new EditorGUI.DisabledScope(!study.CanAskAi || study.AiResult != null))
-                if (GUILayout.Button("Ask AI: identify intent")) study.AskAi();
-            EditorGUILayout.LabelField("AI state", study.AiState);
-            if (study.AiState == "analyzing" && GUILayout.Button("Cancel analysis")) study.CancelAi();
-            if (!string.IsNullOrEmpty(study.AiError)) EditorGUILayout.HelpBox(study.AiError, MessageType.Error);
-            if (study.AiResult != null) {
-                var result = study.AiResult.result;
-                EditorGUILayout.LabelField("Result", result.status == "predicted" ?
-                    result.intent_id + " — " + StudyReferents.DisplayPrompt(result.intent_id) : result.status);
-                EditorGUILayout.HelpBox(result.observable_evidence, MessageType.Info);
-                if (result.status == "predicted" && GUILayout.Button("Apply predicted response")) study.ApplyPredictedResponse();
-                if (GUILayout.Button("Dismiss")) study.DismissAi();
+            using (new EditorGUI.DisabledScope(!manual.VideoReviewed)) {
+                EditorGUILayout.BeginHorizontal();
+                if (GUILayout.Button("Copy Standardized Prompt")) EditorGUIUtility.systemCopyBuffer = ManualLlmAssistance.StandardPrompt;
+                if (GUILayout.Button("Open ChatGPT")) Application.OpenURL("https://chatgpt.com");
+                EditorGUILayout.EndHorizontal();
             }
-            if (!study.ResponseRecorded && study.UnaidedObservation != null) {
-                if (GUILayout.Button("Record attempted trial outcome (no animation)")) study.RecordAssistedOutcome(true);
-                if (GUILayout.Button("Record no-attempt outcome")) study.RecordAssistedOutcome(false);
+            using (new EditorGUI.DisabledScope(!manual.VideoReviewed || manual.AnalysisStarted))
+                if (GUILayout.Button("Manual analysis started")) manual.StartAnalysis();
+            using (new EditorGUI.DisabledScope(!manual.AnalysisStarted || manual.ResultAvailable))
+                if (GUILayout.Button("ChatGPT result available")) manual.ConfirmResultAvailable();
+            string[] options = new string[24]; options[0] = "Select ChatGPT result…"; options[1] = "Uncertain";
+            for (int i = 1; i <= 22; i++) options[i + 1] = i + " — " + ManualLlmAssistanceLabel(i);
+            manualPredictionIndex = EditorGUILayout.Popup("Recognized Gesture", manualPredictionIndex, options);
+            manualConfidence = EditorGUILayout.Popup("Confidence", manualConfidence == "High" ? 0 : manualConfidence == "Low" ? 2 : 1,
+                new[] { "High", "Medium", "Low" }) switch { 0 => "High", 2 => "Low", _ => "Medium" };
+            manualModel = EditorGUILayout.TextField("Model label / version", manualModel);
+            EditorGUILayout.LabelField("Original LLM response");
+            manualResponse = EditorGUILayout.TextArea(manualResponse, GUILayout.MinHeight(54));
+            using (new EditorGUI.DisabledScope(!manual.CanRecord || !manual.ResultAvailable || manualPredictionIndex == 0 || string.IsNullOrWhiteSpace(manualModel))) {
+                if (!manual.PredictionRecorded && GUILayout.Button("Record LLM Prediction")) manual.RecordPrediction(manualPredictionIndex - 1, manualConfidence, manualModel, manualResponse);
+                if (manual.PredictionRecorded && GUILayout.Button("Correct Entered Prediction")) {
+                    if (!manual.FeedbackShownThisTrial || EditorUtility.DisplayDialog("Correct a displayed prediction?", "The participant may already have seen the earlier result. Both entries will remain in the event log.", "Record correction", "Cancel"))
+                        manual.RecordPrediction(manualPredictionIndex - 1, manualConfidence, manualModel, manualResponse, true);
+                }
             }
+            if (manual.FeedbackShownThisTrial) EditorGUILayout.HelpBox("The participant has seen feedback on this trial. Corrections remain in the audit log; hide and show again to display the corrected result.", MessageType.Warning);
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("4  •  Participant feedback and object response", EditorStyles.boldLabel);
+            EditorGUILayout.BeginHorizontal();
+            using (new EditorGUI.DisabledScope(!manual.PredictionRecorded || manual.Skipped || manual.FeedbackVisible || study.Recording.BlocksTrial))
+                if (GUILayout.Button("Show Recognized Gesture")) manual.Show();
+            using (new EditorGUI.DisabledScope(!manual.FeedbackVisible))
+                if (GUILayout.Button("Hide Recognized Gesture")) manual.Hide();
+            EditorGUILayout.EndHorizontal();
+            using (new EditorGUI.DisabledScope(!manual.FeedbackVisible))
+                if (GUILayout.Button("Clear LLM Feedback")) manual.Hide();
+            EditorGUILayout.BeginHorizontal();
+            using (new EditorGUI.DisabledScope(!manual.PredictionRecorded || manual.PredictedId == 0 || study.ResponseRecorded))
+                if (GUILayout.Button("Apply Predicted Action")) manual.Apply();
+            using (new EditorGUI.DisabledScope(!manual.PredictionRecorded || study.ResponseRecorded))
+                if (GUILayout.Button("No Object Response")) manual.NoResponse();
+            EditorGUILayout.EndHorizontal();
+            showAssistanceRecovery = EditorGUILayout.Foldout(showAssistanceRecovery, "Unavailable or skip recovery", true);
+            if (showAssistanceRecovery) {
+            manualReason = EditorGUILayout.TextField("Reason", manualReason);
+            using (new EditorGUI.DisabledScope(!manual.Eligible || manual.Resolved || string.IsNullOrWhiteSpace(manualReason)))
+                if (GUILayout.Button("Mark LLM Unavailable / Skip Assistance") &&
+                    EditorUtility.DisplayDialog("Skip manual assistance?", "This reason will be logged. Record the object response separately before advancing.", "Skip assistance", "Cancel")) manual.Skip(manualReason);
+            }
+            EditorGUILayout.EndVertical();
         }
+        static string ManualLlmAssistanceLabel(int id) => ManualLlmAssistance.ActionNames[id - 1];
 
         void DrawManualResponse(MemorabilityStudyController study)
         {
             var protocol = study.Protocol;
             EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Wizard of Oz controls", EditorStyles.boldLabel);
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            EditorGUILayout.LabelField(protocol.Phase == StudyPhase.Recall ? "2  •  Human recall evaluation" : "2  •  Gesture and object response", EditorStyles.boldLabel);
             EditorGUILayout.LabelField("Requested action", protocol.ReferentId + " — " + StudyReferents.DisplayPrompt(protocol.ReferentId));
             if (protocol.Phase == StudyPhase.Recall)
                 EditorGUILayout.LabelField("Recall evaluation", study.Evaluation?.ToString() ?? "Pending");
@@ -182,12 +242,15 @@ namespace MotionMind.Editor
                     EditorGUILayout.EndHorizontal();
                 }
             }
-            using (new EditorGUI.DisabledScope(!study.CanManualRespond || !study.CanExecuteObjectAction))
-                if (GUILayout.Button("Execute Requested Action")) study.ExecuteManualAction(protocol.ReferentId);
-            using (new EditorGUI.DisabledScope(!study.CanManualRespond || !study.CanChooseObjectResponse))
-                if (GUILayout.Button("No Object Response")) study.NoObjectResponse();
+            if (protocol.Phase != StudyPhase.Recall || protocol.configuration.condition != "assisted" || study.ManualLlm.Skipped) {
+                if (study.ManualLlm.Skipped) EditorGUILayout.LabelField("After skipped assistance — choose the object response", EditorStyles.miniBoldLabel);
+                using (new EditorGUI.DisabledScope(!study.CanManualRespond || !study.CanExecuteObjectAction))
+                    if (GUILayout.Button("Execute Requested Action")) study.ExecuteManualAction(protocol.ReferentId);
+                using (new EditorGUI.DisabledScope(!study.CanManualRespond || !study.CanChooseObjectResponse))
+                    if (GUILayout.Button("No Object Response")) study.NoObjectResponse();
+            }
 
-            if (protocol.Phase == StudyPhase.Recall)
+            if (protocol.Phase == StudyPhase.Recall && protocol.configuration.condition != "assisted")
             foreach (var category in new[] { "Movement", "Rotation", "Scaling", "Abstract Actions" }) {
                 EditorGUILayout.LabelField(category, EditorStyles.boldLabel);
                 int column = 0;
@@ -197,7 +260,7 @@ namespace MotionMind.Editor
                     var previous = GUI.backgroundColor;
                     if (id == protocol.ReferentId) GUI.backgroundColor = new Color(0.55f, 0.9f, 0.55f);
                     int actionId = id;
-                    using (new EditorGUI.DisabledScope(!study.CanManualRespond || !study.CanExecuteObjectAction))
+                    using (new EditorGUI.DisabledScope(!study.CanManualRespond || !study.CanExecuteObjectAction || study.ManualLlm.BlocksAdvance))
                         if (GUILayout.Button(id + " — " + StudyReferents.DisplayPrompt(id), GUILayout.MinWidth(250)))
                             study.ExecuteManualAction(actionId);
                     GUI.backgroundColor = previous;
@@ -209,6 +272,34 @@ namespace MotionMind.Editor
                 if (GUILayout.Button("Reset Objects")) study.ResetObjects();
             if (study.AnimationPending && !study.CanResetObjects && !study.CanAdvanceTrial)
                 EditorGUILayout.HelpBox("Waiting for the object animation to finish before the next cue.", MessageType.Info);
+            EditorGUILayout.EndVertical();
+        }
+
+        void DrawNextStep(MemorabilityStudyController study)
+        {
+            var protocol = study.Protocol;
+            string next;
+            if (protocol.Paused) next = "Resume the session.";
+            else if (study.Recording.Active || study.Recording.Busy) next = "Stop and save the OBS recording.";
+            else if (study.Recording.BlocksTrial) next = "Resolve the OBS recording state.";
+            else if (protocol.Phase == StudyPhase.Recall && protocol.configuration.recordGestures &&
+                study.Recording.CurrentTrialSavedAttempts.Count == 0 && study.Evaluation == null)
+                next = "Record and save the gesture, then score human recall.";
+            else if (study.Evaluation == null && protocol.Phase == StudyPhase.Recall) next = "Record the human recall evaluation.";
+            else if (protocol.Phase == StudyPhase.Recall && protocol.configuration.condition == "assisted" && !study.ManualLlm.Resolved) {
+                var manual = study.ManualLlm;
+                if (study.Recording.CurrentTrialSavedAttempts.Count == 0) next = "Save a valid gesture recording, or document why assistance is unavailable.";
+                else if (manual.Preparing) next = "Wait for video preparation to finish.";
+                else if (string.IsNullOrEmpty(manual.PreparedPath)) next = "Select an attempt and prepare the video.";
+                else if (!manual.AnalysisStarted) next = "Review the prepared clip, then copy the prompt and open ChatGPT.";
+                else if (!manual.ResultAvailable) next = "Wait for ChatGPT, then confirm that its result is available.";
+                else if (!manual.PredictionRecorded) next = "Select and record ChatGPT's prediction.";
+                else next = "Choose when to show feedback and whether to apply the predicted action.";
+            }
+            else if (!study.ResponseRecorded) next = "Record the object response.";
+            else if (!study.CanAdvanceTrial) next = "Wait for the animation to finish.";
+            else next = "Ready for the next cue.";
+            EditorGUILayout.HelpBox("NEXT STEP  •  " + next, MessageType.Info);
         }
 
         void Draw()
@@ -244,12 +335,15 @@ namespace MotionMind.Editor
                     if (!string.IsNullOrEmpty(selected)) configuration.materialsManifest = selected;
                 }
                 if (configuration.condition == "assisted") {
+                    showLegacyCapture = EditorGUILayout.Foldout(showLegacyCapture, "Legacy camera inference settings", true);
+                    if (showLegacyCapture) {
                     configuration.captureSeconds = EditorGUILayout.IntSlider("Buffer seconds", configuration.captureSeconds, 3, 15);
                     configuration.captureFps = EditorGUILayout.IntSlider("Capture FPS", configuration.captureFps, 2, 15);
                     configuration.captureWidth = EditorGUILayout.IntField("Frame width", configuration.captureWidth);
                     configuration.captureHeight = EditorGUILayout.IntField("Frame height", configuration.captureHeight);
                     configuration.submittedFrameCap = EditorGUILayout.IntSlider("Submitted frame cap", configuration.submittedFrameCap, 2, 24);
                     EditorGUILayout.LabelField("Reference policy", "none (semantic only)");
+                    }
                 }
                 configuration.recordingReference = EditorGUILayout.TextField("External video reference", configuration.recordingReference);
                 researchRoot = EditorGUILayout.TextField("Research Data Directory", researchRoot);
@@ -287,30 +381,42 @@ namespace MotionMind.Editor
             }
 
             var protocol = study.Protocol;
+            string trialKey = study.Log.sessionId + "/" + protocol.BlockIndex + "/" + protocol.Phase + "/" + protocol.TrialIndex;
+            if (displayedTrialKey != trialKey) {
+                displayedTrialKey = trialKey; selectedRecordingId = null; manualRecordingIndex = manualPredictionIndex = 0;
+                manualResponse = manualReason = "";
+            }
             EditorGUILayout.LabelField(protocol.configuration.pilot ? "PILOT SESSION" : "MEASURED SESSION", EditorStyles.boldLabel);
-            EditorGUILayout.LabelField("Participant", protocol.configuration.participantId);
-            EditorGUILayout.LabelField("Session", study.Log.sessionId);
-            EditorGUILayout.LabelField("Condition / run", protocol.configuration.condition + " / " + protocol.configuration.runOrdinal);
-            EditorGUILayout.LabelField("Gesture set / block", protocol.Source + " / " + (protocol.BlockIndex + 1) + " of 3");
-            EditorGUILayout.LabelField("Phase", protocol.Phase.ToString());
-            EditorGUILayout.LabelField("Responses", protocol.Responses + " / 198");
-            EditorGUILayout.LabelField("Head tracking", study.HeadTracked ? "Ready" : "Not tracked");
-            EditorGUILayout.SelectableLabel(study.Log.directory, GUILayout.Height(36));
-            if (GUILayout.Button("Open session folder")) EditorUtility.RevealInFinder(study.Log.directory);
-            DrawRecording(study);
+            EditorGUILayout.LabelField(protocol.configuration.participantId + "  •  " + protocol.Source + "  •  " + protocol.Phase +
+                (protocol.HasTrial ? "  •  Trial " + (protocol.TrialIndex + 1) + "/22" : ""), EditorStyles.largeLabel);
+            if (protocol.Paused) EditorGUILayout.HelpBox("Session paused. Resume after the interruption is resolved.", MessageType.Warning);
+            if (!study.HeadTracked) EditorGUILayout.HelpBox("Headset tracking unavailable. Participant actions are paused.", MessageType.Warning);
+            if (protocol.HasTrial) DrawNextStep(study);
+            showSessionDetails = EditorGUILayout.Foldout(showSessionDetails, "Session details and files", true);
+            if (showSessionDetails) {
+                EditorGUILayout.LabelField("Session ID", study.Log.sessionId);
+                EditorGUILayout.LabelField("Run ID", protocol.configuration.runId);
+                EditorGUILayout.LabelField("Condition / run", protocol.configuration.condition + " / " + protocol.configuration.runOrdinal);
+                EditorGUILayout.LabelField("Block", (protocol.BlockIndex + 1) + " of 3");
+                EditorGUILayout.LabelField("Responses", protocol.Responses + " / 198");
+                EditorGUILayout.SelectableLabel(study.Log.directory, GUILayout.Height(28));
+                if (GUILayout.Button("Open session folder")) EditorUtility.RevealInFinder(study.Log.directory);
+            }
             if (protocol.HasTrial) {
                 EditorGUILayout.LabelField("Trial / referent", (protocol.TrialIndex + 1) + " of 22 / " + protocol.ReferentId);
                 EditorGUILayout.HelpBox(StudyReferents.DisplayPrompt(protocol.ReferentId), MessageType.None);
+                DrawRecording(study);
                 if (protocol.Phase == StudyPhase.Training && protocol.Source != GestureSource.UD && !protocol.TutorialShown) {
                     using (new EditorGUI.DisabledScope(study.TutorialPlaying || protocol.Paused)) {
                         if (GUILayout.Button("Play assigned gesture tutorial")) study.PlayTutorial();
                         if (protocol.configuration.pilot && GUILayout.Button("PILOT ONLY: use tutorial placeholder")) study.ConfirmPilotTutorial();
                     }
                 }
-                if (protocol.Phase == StudyPhase.Recall && protocol.configuration.condition == "assisted") DrawAssistance(study);
                 DrawManualResponse(study);
-                using (new EditorGUI.DisabledScope(!study.CanAdvanceTrial))
-                    if (GUILayout.Button("Next phase / cue (Up arrow)")) study.Next();
+                if (protocol.Phase == StudyPhase.Recall && protocol.configuration.condition == "assisted") DrawManualLlm(study);
+                EditorGUILayout.Space();
+                using (new EditorGUI.DisabledScope(!study.CanAdvanceTrial || study.ManualLlm.BlocksAdvance))
+                    if (GUILayout.Button("Next phase / cue (Up arrow)", GUILayout.Height(32))) study.Next();
             }
             else if (protocol.Phase == StudyPhase.Drawing) {
                 double remaining = protocol.DrawingRemaining(study.Now);
