@@ -70,6 +70,8 @@ namespace MotionMind.Study
         Vector3 initialCubePosition, initialSpherePosition;
         Quaternion initialCubeRotation, initialSphereRotation;
         Vector3 initialCubeScale, initialSphereScale;
+        const int SoloShrinkId = 14;
+        const float SoloShrinkStartFactor = 1.5f;
         bool enabledStudyMsaa;
         VideoPlayer video;
         RenderTexture videoTexture;
@@ -451,6 +453,8 @@ namespace MotionMind.Study
         {
             if (Recording.BlocksTrial) throw new InvalidOperationException("Stop and save the OBS recording before animating objects.");
             if (intentId < 1 || intentId > 22) throw new ArgumentOutOfRangeException(nameof(intentId));
+            if (intentId == SoloShrinkId || Protocol?.ReferentId == SoloShrinkId)
+                RestoreCubeIdle(intentId);
             if (intentId == 15 || intentId == 20) {
                 cube.transform.localScale = Vector3.zero;
                 cube.GetComponent<Renderer>().enabled = true;
@@ -675,10 +679,17 @@ namespace MotionMind.Study
             foreach (var trigger in StudyReferents.SphereTriggers) sphere.ResetTrigger(trigger);
             cube.ResetTrigger("BackToIdle");
             sphere.ResetTrigger("BackSphereIdle");
-            RestoreIdle(cube, "cubeIdle", initialCubePosition, initialCubeRotation, initialCubeScale);
+            RestoreCubeIdle(Protocol.ReferentId);
             RestoreIdle(sphere, "sphereIdlet", initialSpherePosition, initialSphereRotation, initialSphereScale);
             cube.GetComponent<Renderer>().enabled = !(Protocol.HasTrial && (Protocol.ReferentId == 15 || Protocol.ReferentId == 20));
             sphere.GetComponent<Renderer>().enabled = !(Protocol.HasTrial && Protocol.ReferentId == 20);
+        }
+
+        void RestoreCubeIdle(int referentId)
+        {
+            bool soloShrink = referentId == SoloShrinkId;
+            RestoreIdle(cube, soloShrink ? "cubeIdleSoloShrink" : "cubeIdle", initialCubePosition, initialCubeRotation,
+                initialCubeScale * (soloShrink ? SoloShrinkStartFactor : 1f));
         }
 
         static void RestoreIdle(Animator animator, string state, Vector3 position, Quaternion rotation, Vector3 scale)
