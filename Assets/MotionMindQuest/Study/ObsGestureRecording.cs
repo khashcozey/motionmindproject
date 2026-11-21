@@ -191,6 +191,8 @@ namespace MotionMind.Study
         public string LastSavedFile { get; private set; }
         public string RecordingFolder => LastSavedFile == null ? (log == null ? null : Path.Combine(log.directory, "Recordings")) : Path.GetDirectoryName(LastSavedFile);
         public GestureRecordingRecord LastFinalized { get; private set; } // Future local analysis input; no API request here.
+        readonly List<GestureRecordingRecord> savedAttempts = new List<GestureRecordingRecord>();
+        public IReadOnlyList<GestureRecordingRecord> CurrentTrialSavedAttempts => savedAttempts.FindAll(r => SameTrial(r) && r.status == "saved" && r.validity != "invalid");
         public bool Busy { get; private set; }
         public bool Active { get; private set; }
         public bool Uncertain { get; private set; }
@@ -367,7 +369,7 @@ namespace MotionMind.Study
                     if (error == null) {
                         current.fileSize = new FileInfo(copy.Result).Length;
                         current.relativePath = Path.Combine("Recordings", current.source, current.phase, Path.GetFileName(copy.Result));
-                        current.status = "saved"; LastSavedFile = copy.Result; LastFinalized = current;
+                        current.status = "saved"; LastSavedFile = copy.Result; LastFinalized = current; savedAttempts.Add(current);
                         Write("saved");
                         if (loggingFailed) { RecordingStatus = "File saved; metadata write failed"; NeedsResolution = true; }
                         else { RecordingStatus = "Saved"; current = null; }

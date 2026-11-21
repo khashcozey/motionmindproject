@@ -118,6 +118,8 @@ namespace MotionMind.Study
                 "sequence,session_id,participant_id,pilot,timestamp_utc,elapsed_seconds,block,source,phase,trial_index,referent_id,event,note\n", new UTF8Encoding(false));
             File.WriteAllText(Path.Combine(directory, "woz-events.csv"),
                 "session_id,participant_id,timestamp_utc,elapsed_seconds,block,source,phase,trial_index,event,requested_action_id,gesture_evaluation,attempt_status,executed_action_id\n", new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(directory, "manual-llm-events.csv"),
+                "timestamp_utc,event,participant_id,session_id,run_id,condition,gesture_set,block,phase,trial,requested_referent_id,recording_id,prepared_path,human_evaluation,predicted_id,predicted_action,confidence,model_label,detail\n", new UTF8Encoding(false));
             File.WriteAllText(Path.Combine(directory, "recordings.csv"),
                 "recording_id,participant_id,session_id,run_id,condition,source,block,phase,trial_number,referent_id,attempt_number,attempt_id,event,timestamp_utc,start_requested_utc,started_utc,stop_requested_utc,stopped_utc,duration_seconds,file_size,original_obs_path,session_relative_path,status,validity,error\n", new UTF8Encoding(false));
             WriteCodingTemplate(protocol);

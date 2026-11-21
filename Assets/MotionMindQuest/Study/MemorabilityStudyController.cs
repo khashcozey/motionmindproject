@@ -21,6 +21,7 @@ namespace MotionMind.Study
         public string Error { get; private set; }
         public bool ResponseRecorded { get; private set; }
         public ObsGestureRecording Recording { get; private set; }
+        public ManualLlmAssistance ManualLlm { get; private set; }
         public GestureEvaluation? Evaluation { get; private set; }
         public bool GestureCreated { get; private set; }
         public bool NoGestureCreated { get; private set; }
@@ -106,6 +107,7 @@ namespace MotionMind.Study
         {
             StudyControlInput.Reset();
             Recording = gameObject.AddComponent<ObsGestureRecording>();
+            ManualLlm = gameObject.AddComponent<ManualLlmAssistance>();
             initialCubePosition = cube.transform.localPosition;
             initialSpherePosition = sphere.transform.localPosition;
             initialCubeRotation = cube.transform.localRotation;
@@ -217,6 +219,7 @@ namespace MotionMind.Study
             Place(GameObject.Find("Cylinder")?.transform, "Cylinder", new Vector3(-2.8f, 0, 0), 0.7f);
             Place(GameObject.Find("CapsuleParent")?.transform, "CapsuleParent", new Vector3(2.8f, 0, 0), 1.1f);
             PlaceParticipantInstructions(head);
+            ManualLlm.Initialize(this, promptLabel);
             if (requiresHeadset && QualitySettings.antiAliasing == 0) {
                 QualitySettings.antiAliasing = 2;
                 enabledStudyMsaa = true;
@@ -371,7 +374,7 @@ namespace MotionMind.Study
         {
             Act(() => {
                 RequireSession();
-                if (!CanManualRespond || !CanExecuteObjectAction || PredictedApplied)
+                if (!CanManualRespond || !CanExecuteObjectAction || PredictedApplied || ManualLlm.BlocksAdvance)
                     throw new InvalidOperationException("Record the phase-appropriate gesture before choosing one object response.");
                 if (intentId < 1 || intentId > StudyReferents.Prompts.Length) throw new ArgumentOutOfRangeException(nameof(intentId));
                 ExecuteIntent(intentId);
@@ -383,11 +386,36 @@ namespace MotionMind.Study
             });
         }
 
+        public void ExecuteManualPredictedAction(int id)
+        {
+            Act(() => {
+                RequireSession();
+                if (Protocol.Phase != StudyPhase.Recall || Protocol.configuration.condition != "assisted" || Evaluation == null ||
+                    ResponseRecorded || AnimationPending || Recording.BlocksTrial || id < 1 || id > 22)
+                    throw new InvalidOperationException("Cannot apply this manual prediction.");
+                ExecuteIntent(id); ExecutedIntentId = id; ResponseRecorded = true;
+                Log.Append("manual_prediction_action", Protocol, Now, id.ToString());
+                Log.AppendWoZ("manual_prediction_action", Protocol, Now, Evaluation, id);
+            });
+        }
+
+        public void RecordManualLlmNoResponse()
+        {
+            Act(() => {
+                RequireSession();
+                if (Protocol.Phase != StudyPhase.Recall || Protocol.configuration.condition != "assisted" || Evaluation == null ||
+                    ResponseRecorded || Recording.BlocksTrial) throw new InvalidOperationException("Cannot record no object response.");
+                ResponseRecorded = true;
+                Log.Append("manual_llm_no_object_response", Protocol, Now);
+                Log.AppendWoZ("manual_llm_no_object_response", Protocol, Now, Evaluation, 0);
+            });
+        }
+
         public void NoObjectResponse()
         {
             Act(() => {
                 RequireSession();
-                if (!CanManualRespond || !CanChooseObjectResponse || PredictedApplied)
+                if (!CanManualRespond || !CanChooseObjectResponse || PredictedApplied || ManualLlm.BlocksAdvance)
                     throw new InvalidOperationException("Record the phase-appropriate gesture before recording no object response.");
                 ResponseRecorded = true;
                 Log.Append(Evaluation == GestureEvaluation.NoGesture || NoGestureCreated ? "response_not_attempted" : "response_without_animation", Protocol, Now);
@@ -568,7 +596,9 @@ namespace MotionMind.Study
                 if (Recording.BlocksTrial) throw new InvalidOperationException("Stop and save OBS recording before advancing.");
                 Log.Append("advance_requested", Protocol, Now);
                 if (Protocol.HasTrial) {
-                    if (!CanAdvanceTrial) throw new InvalidOperationException("Record an evaluation and response, then wait for the object animation before advancing.");
+                    if (!CanAdvanceTrial || ManualLlm.BlocksAdvance) throw new InvalidOperationException("Complete or explicitly skip manual LLM assistance and wait for the object response before advancing.");
+                    ManualLlm.TrialCompleted();
+                    ManualLlm.Hide();
                 Log.AppendWoZ("trial_completed", Protocol, Now, Evaluation, ExecutedIntentId, AttemptStatus);
                     Protocol.CompleteResponse(Now);
                 }
@@ -617,6 +647,7 @@ namespace MotionMind.Study
 
         void EnterState()
         {
+            ManualLlm.ResetTrial();
             CancelAi();
             ResponseRecorded = false;
             Evaluation = null;
