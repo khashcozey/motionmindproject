@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using MotionMind.Study;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -20,6 +21,7 @@ namespace MotionMind.Editor
             CheckProtocol();
             CheckRecordsAndMaterials();
             CheckRecordingStorage();
+            CheckManualVideoPreparation();
             CheckScene();
             CheckMotionClips();
             CheckAssistanceGuards();
@@ -49,6 +51,41 @@ namespace MotionMind.Editor
             Check(ResearchStorage.Destination(session, record, original) != destination, "Repeated recordings need unique attempt names.");
             Reject(() => ResearchStorage.CopyVerified(Path.Combine(root, "missing.mkv"),
                 ResearchStorage.Destination(session, record, original)), "Missing OBS output must not be marked saved.");
+        }
+
+        static void CheckManualVideoPreparation()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "MotionMind manual video " + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try {
+                string source = Path.Combine(root, "original recording.mp4");
+                string target = Path.Combine(root, "gesture_test.mp4");
+                File.WriteAllBytes(source, new byte[] { 1, 2, 3, 4, 5 });
+                string prepared = ManualLlmAssistance.PrepareFile(source, target, null, CancellationToken.None);
+                Check(File.Exists(source) && File.Exists(prepared) && File.ReadAllBytes(source).SequenceEqual(File.ReadAllBytes(prepared)),
+                    "MP4 preparation must preserve the original and verify the upload copy.");
+                Reject(() => ManualLlmAssistance.PrepareFile(source, target, null, CancellationToken.None),
+                    "Repeated preparation must not overwrite an existing prepared file.");
+                var canceled = new CancellationTokenSource(); canceled.Cancel();
+                string canceledTarget = Path.Combine(root, "gesture_canceled.mp4");
+                Reject(() => ManualLlmAssistance.PrepareFile(source, canceledTarget, null, canceled.Token),
+                    "Canceled preparation must not succeed.");
+                Check(!File.Exists(canceledTarget), "Canceled preparation must not leave an upload-ready file.");
+                var first = new ManualLlmAssistance.PreparationIdentity("session-1", 2, 8, "recording-1");
+                var second = new ManualLlmAssistance.PreparationIdentity("session-1", 2, 8, "recording-1");
+                Check(first.Matches("session-1", 2, 8, "recording-1", first.operationId), "The original preparation identity must match.");
+                Check(!first.Matches("session-1", 2, 9, "recording-1", first.operationId) &&
+                    !first.Matches("session-1", 2, 8, "recording-2", first.operationId) &&
+                    !first.Matches("session-2", 2, 8, "recording-1", first.operationId) &&
+                    !first.Matches("session-1", 2, 8, "recording-1", second.operationId),
+                    "A later trial, recording, session, or retry must not accept a stale completion.");
+                string ffmpeg = Path.Combine(root, "ffmpeg.exe"); File.WriteAllBytes(ffmpeg, new byte[] { 1 });
+                Check(ManualLlmAssistance.ResolveFfmpeg(ffmpeg, "") == ffmpeg &&
+                    ManualLlmAssistance.ResolveFfmpeg("", root) == ffmpeg,
+                    "FFmpeg must resolve from an explicit location or PATH, including spaces.");
+                Check(ManualLlmAssistance.QuoteWindowsArgument(@"C:\Research Videos\clip.mkv") ==
+                    "\"C:\\Research Videos\\clip.mkv\"", "Windows path arguments must preserve spaces.");
+            } finally { Directory.Delete(root, true); }
         }
 
         static void CheckMotionClips()
@@ -302,7 +339,7 @@ namespace MotionMind.Editor
         static void Reject(Action action, string message)
         {
             bool rejected = false;
-            try { action(); } catch (ArgumentException) { rejected = true; } catch (InvalidOperationException) { rejected = true; } catch (InvalidDataException) { rejected = true; }
+            try { action(); } catch (ArgumentException) { rejected = true; } catch (InvalidOperationException) { rejected = true; } catch (InvalidDataException) { rejected = true; } catch (IOException) { rejected = true; } catch (OperationCanceledException) { rejected = true; }
             Check(rejected, message);
         }
     }
