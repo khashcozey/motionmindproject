@@ -25,7 +25,7 @@ namespace MotionMind.Editor
             CheckScene();
             CheckMotionClips();
             CheckAssistanceGuards();
-            Debug.Log("MOTIONMIND_MEMORABILITY_CHECKS_OK: " + assertions + " assertions; 594 trial opportunities across all three counterbalance groups.");
+            Debug.Log("MOTIONMIND_MEMORABILITY_CHECKS_OK: " + assertions + " assertions across three- and six-block schedules.");
         }
 
         static void CheckRecordingStorage()
@@ -51,6 +51,23 @@ namespace MotionMind.Editor
             Check(ResearchStorage.Destination(session, record, original) != destination, "Repeated recordings need unique attempt names.");
             Reject(() => ResearchStorage.CopyVerified(Path.Combine(root, "missing.mkv"),
                 ResearchStorage.Destination(session, record, original)), "Missing OBS output must not be marked saved.");
+
+            string participant = Path.Combine(root, "P001");
+            var llmBlock = new BlockSchedule { source = GestureSource.UD, forLlm = true };
+            record.attemptId = Guid.NewGuid().ToString("N");
+            string llmClip = ResearchStorage.Destination(session, record, original, participant, llmBlock);
+            string gestureFolder = Path.Combine(participant, "UD-LLM", StudyReferents.DisplayPrompt(18));
+            Check(Path.GetDirectoryName(llmClip) == gestureFolder, "LLM video must be filed under its participant, block and gesture name.");
+            Check(Path.GetFullPath(Path.Combine(session, Path.GetRelativePath(session, llmClip))) == llmClip,
+                "The session-relative recording path must resolve to the participant video.");
+            ResearchStorage.CopyVerified(original, llmClip);
+            record.phase = "Recall";
+            Check(Path.GetDirectoryName(ResearchStorage.Destination(session, record, original, participant, llmBlock)) == gestureFolder,
+                "Training and recall of the same gesture must share its folder.");
+            record.phase = "Training";
+            record.attemptId = Guid.NewGuid().ToString("N");
+            Check(ResearchStorage.Destination(session, record, original, participant, llmBlock) != llmClip,
+                "A later session can reuse participant, block and trial identifiers without overwriting recordings.");
         }
 
         static void CheckManualVideoPreparation()
@@ -150,10 +167,12 @@ namespace MotionMind.Editor
 
         static void CheckAssistanceGuards()
         {
-            Reject(() => new MemorabilityProtocol(new StudyConfiguration { participantId = "P", condition = "assisted" }),
+            Reject(() => new MemorabilityProtocol(new StudyConfiguration {
+                participantId = "P", condition = "assisted", runOrdinal = 2, includeLlmBlocks = false
+            }),
                 "Assisted runs require approved external processing.");
             var config = new StudyConfiguration { participantId = "P", condition = "assisted", approvedExternalProcessing = true,
-                pairId = "pair", runId = "run", runOrdinal = 2, assignedConditionOrder = "baseline-first" };
+                pairId = "pair", runId = "run", runOrdinal = 2, assignedConditionOrder = "baseline-first", includeLlmBlocks = false };
             var protocol = new MemorabilityProtocol(config);
             Check(!GestureInference.Eligible(new StudyConfiguration { condition = "baseline" }, StudyPhase.Recall,
                 false, false, true, true, false, false), "Baseline cannot request AI.");
@@ -178,12 +197,23 @@ namespace MotionMind.Editor
                 new[] { GestureSource.XD, GestureSource.ED, GestureSource.UD },
                 new[] { GestureSource.UD, GestureSource.XD, GestureSource.ED }
             };
-            for (int group = 1; group <= 3; group++) {
-                var protocol = new MemorabilityProtocol(new StudyConfiguration { participantId = "P" + group, group = group, pilot = false });
-                Check(protocol.blocks.Select(block => block.source).SequenceEqual(expected[group - 1]), "Group order must match Table II.");
+            foreach (bool includeLlm in new[] { false, true })
+            for (int group = 1; group <= (includeLlm ? 6 : 3); group++) {
+                var protocol = new MemorabilityProtocol(new StudyConfiguration {
+                    participantId = "P" + group, group = group, pilot = false, includeLlmBlocks = includeLlm
+                });
+                var sourceOrder = expected[(group - 1) % expected.Length];
+                var regularBlocks = sourceOrder.Select(source => source.ToString());
+                var llmBlocks = sourceOrder.Select(source => source + "-LLM");
+                var expectedBlocks = !includeLlm ? regularBlocks : group <= 3 ?
+                    regularBlocks.Concat(llmBlocks) : llmBlocks.Concat(regularBlocks);
+                Check(protocol.blocks.Select(block => block.Label).SequenceEqual(expectedBlocks),
+                    "Groups 1–3 must start with regular blocks and groups 4–6 with matching LLM blocks.");
                 double now = 0;
                 int trials = 0;
                 foreach (var block in protocol.blocks) {
+                    Check(protocol.BlockLabel == block.Label && protocol.RecordingCondition == (block.forLlm ? "llm" : "baseline"),
+                        "The active block must identify recordings for manual LLM review.");
                     Check(block.learningOrder.OrderBy(id => id).SequenceEqual(Enumerable.Range(1, 22)), "Every learning order must contain all 22 unique referents.");
                     Check(block.recallOrder.OrderBy(id => id).SequenceEqual(Enumerable.Range(1, 22)), "Every recall order must contain all 22 unique referents.");
                     for (int index = 0; index < 22; index++) {
@@ -214,13 +244,18 @@ namespace MotionMind.Editor
                     }
                     if (protocol.Phase == StudyPhase.BetweenBlocks) protocol.AdvanceBoundary(now);
                 }
-                Check(trials == 198 && protocol.Responses == 198 && protocol.Phase == StudyPhase.Completed, "Every group must finish after exactly 198 opportunities.");
+                int expectedResponses = includeLlm ? 396 : 198;
+                Check(trials == expectedResponses && protocol.Responses == expectedResponses &&
+                    protocol.TotalResponses == expectedResponses && protocol.Phase == StudyPhase.Completed,
+                    "The session must finish only after all scheduled blocks.");
                 Reject(() => protocol.CompleteResponse(now), "Completed sessions must reject more responses.");
                 Reject(() => protocol.AdvanceBoundary(now), "Completed sessions must reject block advances.");
             }
 
             Reject(() => new MemorabilityProtocol(new StudyConfiguration()), "Participant labels must not be empty.");
-            Reject(() => new MemorabilityProtocol(new StudyConfiguration { participantId = "P", group = 4 }), "Invalid groups must be rejected.");
+            Reject(() => new MemorabilityProtocol(new StudyConfiguration { participantId = "P", group = 7 }), "Invalid groups must be rejected.");
+            Reject(() => new MemorabilityProtocol(new StudyConfiguration { participantId = "P", group = 4, includeLlmBlocks = false }),
+                "The legacy three-block study must reject LLM-first groups.");
             Reject(() => new MemorabilityProtocol(new StudyConfiguration { participantId = "P", pilot = false, drawingSeconds = 1 }), "Measured sessions must not shorten retention.");
             var mutable = new StudyConfiguration { participantId = "P", pilot = false };
             var fixedConfig = new MemorabilityProtocol(mutable);
@@ -242,7 +277,9 @@ namespace MotionMind.Editor
             var previous = CultureInfo.CurrentCulture;
             try {
                 CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-CA");
-                var protocol = new MemorabilityProtocol(new StudyConfiguration { participantId = "P,\"07/é", recordingReference = "recording,07.mp4" });
+                var protocol = new MemorabilityProtocol(new StudyConfiguration {
+                    participantId = "P,\"07/é", recordingReference = "recording,07.mp4", includeLlmBlocks = false
+                });
                 var log = new MemorabilitySessionLog(protocol, null, 10, root);
                 log.Append("researcher_note", protocol, 10.125, "quoted \"note\", with\na newline");
                 var rows = ReadCsv(Path.Combine(log.directory, "events.csv"));
@@ -270,6 +307,18 @@ namespace MotionMind.Editor
                 var other = new MemorabilitySessionLog(protocol, null, 10, root);
                 Check(other.directory != log.directory && ReadCsv(Path.Combine(log.directory, "events.csv")).Count == 3, "Repeated participant labels must not merge or overwrite sessions.");
                 Check(File.ReadAllText(Path.Combine(log.directory, "session.json")).Contains("Quest 3"), "Hardware adaptations must be recorded in the session manifest.");
+
+                var sixBlocks = new MemorabilityProtocol(new StudyConfiguration { participantId = "P007" });
+                string participant = Path.Combine(root, "P007");
+                var sixBlockLog = new MemorabilitySessionLog(sixBlocks, null, 10, Path.Combine(root, "Study Sessions", "P007"), participant);
+                var sixBlockCoding = ReadCsv(Path.Combine(sixBlockLog.directory, "recall-coding.csv"));
+                Check(sixBlockCoding.Count == 133 && sixBlockCoding[0][12] == "block_label" &&
+                    sixBlockCoding.Skip(1).GroupBy(row => row[12]).Count(group => group.Count() == 22) == 6,
+                    "Six-block coding must distinguish the 22 gestures in each regular and LLM block.");
+                string recordingRootPath = Path.GetRelativePath(sixBlockLog.directory, participant);
+                Check(Path.GetFullPath(Path.Combine(sixBlockLog.directory, recordingRootPath)) == participant &&
+                    File.ReadAllText(Path.Combine(sixBlockLog.directory, "session.json")).Contains("participantRecordingsRelativePath"),
+                    "Session metadata must link to the participant recording directory.");
 
                 var incomplete = new GestureMaterials { root = root, provenance = "fixture" };
                 Reject(incomplete.ValidateMeasuredSession, "Incomplete original gesture sets must block measured sessions.");

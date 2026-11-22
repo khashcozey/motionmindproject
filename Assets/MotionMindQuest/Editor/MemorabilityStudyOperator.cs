@@ -21,7 +21,7 @@ namespace MotionMind.Editor
         string invalidReason = "";
         int manualRecordingIndex, manualPredictionIndex;
         string displayedTrialKey, selectedRecordingId;
-        bool showRecordingSettings, showSessionDetails, showRecordingRecovery, showAssistanceRecovery, showLegacyCapture;
+        bool showRecordingSettings, showSessionDetails, showRecordingRecovery, showAssistanceRecovery;
         string manualResponse = "", manualModel = "ChatGPT Plus", manualReason = "", manualConfidence = "Medium";
         string ffmpegPath, researchRoot;
         KeyCode recordingStartKey, recordingStopKey;
@@ -330,7 +330,8 @@ namespace MotionMind.Editor
             using (new EditorGUI.DisabledScope(recording.LastSavedFile == null))
                 if (GUILayout.Button("Preview Recording")) EditorUtility.OpenWithDefaultApp(recording.LastSavedFile);
             using (new EditorGUI.DisabledScope(!Directory.Exists(recording.RecordingFolder)))
-                if (GUILayout.Button("Open Recording Folder")) EditorUtility.RevealInFinder(recording.RecordingFolder);
+                if (GUILayout.Button(study.Log.participantRecordingDirectory == null ? "Open Recording Folder" : "Open Gesture Folder"))
+                    EditorUtility.RevealInFinder(recording.RecordingFolder);
             EditorGUILayout.EndHorizontal();
             using (new EditorGUI.DisabledScope(!recording.CanRetry))
                 if (GUILayout.Button("Record Another Attempt")) recording.RecordAnotherAttempt();
@@ -537,7 +538,7 @@ namespace MotionMind.Editor
 
         void Draw()
         {
-            EditorGUILayout.HelpBox("UD / ED / XD memorability study. Participants perform gestures; the researcher triggers object responses. Direct grabbing is a separate practice mode.", MessageType.Info);
+            EditorGUILayout.HelpBox("Six gesture blocks. The researcher triggers object responses and reviews LLM block videos separately.", MessageType.Info);
             var study = UnityEngine.Object.FindObjectOfType<MemorabilityStudyController>();
             if (!EditorApplication.isPlaying) {
                 EditorGUILayout.HelpBox("Use Run Memorability Study, then enter the session details here. This does not start a participant record automatically.", MessageType.Info);
@@ -551,14 +552,9 @@ namespace MotionMind.Editor
             if (study.Protocol == null) {
                 configuration.pairId = EditorGUILayout.TextField("Pair / study ID", configuration.pairId);
                 configuration.runId = EditorGUILayout.TextField("Run ID", configuration.runId);
-                configuration.runOrdinal = EditorGUILayout.IntSlider("Run ordinal", configuration.runOrdinal, 1, 2);
-                configuration.assignedConditionOrder = EditorGUILayout.Popup("Assigned order", configuration.assignedConditionOrder == "assisted-first" ? 1 : 0,
-                    new[] { "baseline-first", "assisted-first" }) == 1 ? "assisted-first" : "baseline-first";
-                configuration.condition = EditorGUILayout.Popup("Condition", configuration.condition == "assisted" ? 1 : 0,
-                    new[] { "baseline", "assisted" }) == 1 ? "assisted" : "baseline";
                 configuration.approvedExternalProcessing = EditorGUILayout.Toggle("Approved recording + external processing", configuration.approvedExternalProcessing);
                 configuration.participantId = EditorGUILayout.TextField("Participant ID (pseudonym)", configuration.participantId);
-                configuration.group = EditorGUILayout.IntSlider("Latin-square group", configuration.group, 1, 3);
+                configuration.group = EditorGUILayout.IntSlider("Latin-square group", configuration.group, 1, MemorabilityProtocol.FullStudyGroupCount);
                 configuration.seed = EditorGUILayout.IntField("Randomization seed", configuration.seed);
                 if (GUILayout.Button("Choose a new seed")) configuration.seed = Guid.NewGuid().GetHashCode();
                 configuration.pilot = EditorGUILayout.Toggle("PILOT / not measured data", configuration.pilot);
@@ -568,17 +564,6 @@ namespace MotionMind.Editor
                 if (GUILayout.Button("Select tutorial manifest")) {
                     var selected = EditorUtility.OpenFilePanel("Original gesture tutorial manifest", "", "json");
                     if (!string.IsNullOrEmpty(selected)) configuration.materialsManifest = selected;
-                }
-                if (configuration.condition == "assisted") {
-                    showLegacyCapture = EditorGUILayout.Foldout(showLegacyCapture, "Legacy camera inference settings", true);
-                    if (showLegacyCapture) {
-                    configuration.captureSeconds = EditorGUILayout.IntSlider("Buffer seconds", configuration.captureSeconds, 3, 15);
-                    configuration.captureFps = EditorGUILayout.IntSlider("Capture FPS", configuration.captureFps, 2, 15);
-                    configuration.captureWidth = EditorGUILayout.IntField("Frame width", configuration.captureWidth);
-                    configuration.captureHeight = EditorGUILayout.IntField("Frame height", configuration.captureHeight);
-                    configuration.submittedFrameCap = EditorGUILayout.IntSlider("Submitted frame cap", configuration.submittedFrameCap, 2, 24);
-                    EditorGUILayout.LabelField("Reference policy", "none (semantic only)");
-                    }
                 }
                 configuration.recordingReference = EditorGUILayout.TextField("External video reference", configuration.recordingReference);
                 researchRoot = EditorGUILayout.TextField("Research Data Directory", researchRoot);
@@ -631,7 +616,7 @@ namespace MotionMind.Editor
                 manualResponse = manualReason = "";
             }
             EditorGUILayout.LabelField(protocol.configuration.pilot ? "PILOT SESSION" : "MEASURED SESSION", EditorStyles.boldLabel);
-            EditorGUILayout.LabelField(protocol.configuration.participantId + "  •  " + protocol.Source + "  •  " + protocol.Phase +
+            EditorGUILayout.LabelField(protocol.configuration.participantId + "  •  " + protocol.BlockLabel + "  •  " + protocol.Phase +
                 (protocol.HasTrial ? "  •  Trial " + (protocol.TrialIndex + 1) + "/22" : ""), EditorStyles.largeLabel);
             if (protocol.Paused) EditorGUILayout.HelpBox("Session paused. Resume after the interruption is resolved.", MessageType.Warning);
             if (!study.HeadTracked) EditorGUILayout.HelpBox("Headset tracking unavailable. Participant actions are paused.", MessageType.Warning);
@@ -640,11 +625,14 @@ namespace MotionMind.Editor
             if (showSessionDetails) {
                 EditorGUILayout.LabelField("Session ID", study.Log.sessionId);
                 EditorGUILayout.LabelField("Run ID", protocol.configuration.runId);
-                EditorGUILayout.LabelField("Condition / run", protocol.configuration.condition + " / " + protocol.configuration.runOrdinal);
-                EditorGUILayout.LabelField("Block", (protocol.BlockIndex + 1) + " of 3");
-                EditorGUILayout.LabelField("Responses", protocol.Responses + " / 198");
+                if (!protocol.configuration.includeLlmBlocks)
+                    EditorGUILayout.LabelField("Condition / run", protocol.configuration.condition + " / " + protocol.configuration.runOrdinal);
+                EditorGUILayout.LabelField("Block", (protocol.BlockIndex + 1) + " of " + protocol.blocks.Length);
+                EditorGUILayout.LabelField("Responses", protocol.Responses + " / " + protocol.TotalResponses);
                 EditorGUILayout.SelectableLabel(study.Log.directory, GUILayout.Height(28));
                 if (GUILayout.Button("Open session folder")) EditorUtility.RevealInFinder(study.Log.directory);
+                if (study.Log.participantRecordingDirectory != null && GUILayout.Button("Open participant recordings"))
+                    EditorUtility.RevealInFinder(study.Log.participantRecordingDirectory);
             }
             if (protocol.HasTrial) {
                 EditorGUILayout.LabelField("Trial / referent", (protocol.TrialIndex + 1) + " of 22 / " + protocol.ReferentId);
@@ -670,7 +658,8 @@ namespace MotionMind.Editor
             }
             else if (protocol.Phase == StudyPhase.RecallInstructions || protocol.Phase == StudyPhase.BetweenBlocks) {
                 using (new EditorGUI.DisabledScope(protocol.Paused || !study.HeadTracked))
-                    if (GUILayout.Button(protocol.Phase == StudyPhase.RecallInstructions ? "Instructions read aloud / questions answered → begin recall" : "Begin next gesture set")) study.Next();
+                    if (GUILayout.Button(protocol.Phase == StudyPhase.RecallInstructions ? "Instructions read aloud / questions answered → begin recall" :
+                        "Begin " + protocol.blocks[protocol.BlockIndex + 1].Label + " block")) study.Next();
             }
             if (protocol.Phase == StudyPhase.Completed || protocol.Phase == StudyPhase.Aborted) {
                 EditorGUILayout.HelpBox("Session ended. Preserve the session folder and external recording. Code recall-coding.csv against each participant's learned/created gestures. Stop and restart Play for another participant.", MessageType.Info);

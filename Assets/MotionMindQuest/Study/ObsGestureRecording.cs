@@ -39,11 +39,20 @@ namespace MotionMind.Study
             return root;
         }
 
-        public static string Destination(string sessionDirectory, GestureRecordingRecord record, string original)
+        public static string GestureDirectory(string participantDirectory, BlockSchedule block, int referentId) =>
+            Path.Combine(participantDirectory, block.Label, StudyReferents.DisplayPrompt(referentId));
+
+        public static string Destination(string sessionDirectory, GestureRecordingRecord record, string original,
+            string participantDirectory = null, BlockSchedule block = null)
         {
             string extension = Path.GetExtension(original).ToLowerInvariant();
             if (string.IsNullOrEmpty(extension) || extension.Length > 12 || !System.Text.RegularExpressions.Regex.IsMatch(extension, @"^\.[a-z0-9]+$"))
                 throw new InvalidDataException("OBS returned an invalid recording extension.");
+            if (participantDirectory != null) {
+                string clip = record.phase + "_T" + record.trial.ToString("D3") + "_A" +
+                    record.attemptNumber.ToString("D3") + "_" + record.attemptId + extension;
+                return Path.Combine(GestureDirectory(participantDirectory, block, record.referentId), clip);
+            }
             string file = SafeId(record.participantId) + "_" + record.source + "_" + record.phase +
                 "_T" + record.trial.ToString("D3") + "_R" + record.referentId + "_A" + record.attemptNumber.ToString("D3") + extension;
             return Path.Combine(sessionDirectory, "Recordings", record.source, record.phase, file);
@@ -228,7 +237,14 @@ namespace MotionMind.Study
         public string RecordingStatus { get; private set; } = "Disconnected";
         public string Error { get; private set; }
         public string LastSavedFile { get; private set; }
-        public string RecordingFolder => LastSavedFile == null ? (log == null ? null : Path.Combine(log.directory, "Recordings")) : Path.GetDirectoryName(LastSavedFile);
+        public string RecordingFolder {
+            get {
+                if (log?.participantRecordingDirectory != null && protocol.HasTrial)
+                    return ResearchStorage.GestureDirectory(log.participantRecordingDirectory,
+                        protocol.blocks[protocol.BlockIndex], protocol.ReferentId);
+                return LastSavedFile == null ? (log == null ? null : Path.Combine(log.directory, "Recordings")) : Path.GetDirectoryName(LastSavedFile);
+            }
+        }
         public GestureRecordingRecord LastFinalized { get; private set; } // Future local analysis input; no API request here.
         readonly List<GestureRecordingRecord> savedAttempts = new List<GestureRecordingRecord>();
         public IReadOnlyList<GestureRecordingRecord> CurrentTrialSavedAttempts => savedAttempts.FindAll(r => SameTrial(r) && r.status == "saved" && r.validity != "invalid");
@@ -264,6 +280,7 @@ namespace MotionMind.Study
         public void BeginSession(MemorabilitySessionLog sessionLog, MemorabilityProtocol sessionProtocol, MemorabilityStudyController controller)
         {
             log = sessionLog; protocol = sessionProtocol; owner = controller;
+            if (log.participantRecordingDirectory != null) return;
             foreach (var source in new[] { "UD", "ED", "XD" })
             foreach (var phase in new[] { "Training", "Reinforcement", "Recall" })
                 Directory.CreateDirectory(Path.Combine(log.directory, "Recordings", source, phase));
@@ -463,7 +480,7 @@ namespace MotionMind.Study
                 current = new GestureRecordingRecord {
                     recordingId = Guid.NewGuid().ToString("N"), attemptId = Guid.NewGuid().ToString("N"),
                     participantId = protocol.configuration.participantId, sessionId = log.sessionId,
-                    runId = protocol.configuration.runId, condition = protocol.configuration.condition,
+                    runId = protocol.configuration.runId, condition = protocol.RecordingCondition,
                     source = protocol.Source.ToString(), phase = protocol.Phase.ToString(), block = protocol.BlockIndex + 1,
                     trial = protocol.TrialIndex + 1, referentId = protocol.ReferentId, attemptNumber = number,
                     startRequestedUtc = Utc(), status = "start_requested"
@@ -548,7 +565,8 @@ namespace MotionMind.Study
             string destination = null;
             try {
                 if (string.IsNullOrEmpty(original)) throw new IOException("OBS did not return an output path.");
-                if (!test) destination = ResearchStorage.Destination(log.directory, current, original);
+                if (!test) destination = ResearchStorage.Destination(log.directory, current, original,
+                    log.participantRecordingDirectory, protocol.blocks[current.block - 1]);
             } catch (Exception exception) { error = exception.Message; }
             if (error == null) {
                 var save = Task.Run(() => VerifyOutput(original, destination));
@@ -563,7 +581,7 @@ namespace MotionMind.Study
                     }
                 } else if (error == null) {
                     current.fileSize = save.Result;
-                    current.relativePath = Path.Combine("Recordings", current.source, current.phase, Path.GetFileName(destination));
+                    current.relativePath = Path.GetRelativePath(log.directory, destination);
                     current.status = "saved";
                     Write("saved");
                     if (loggingFailed) { RecordingStatus = "Recording Failed. File copied, but metadata write failed."; NeedsResolution = true; }

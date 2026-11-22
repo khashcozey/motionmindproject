@@ -50,8 +50,15 @@ namespace MotionMind.Study
             Check(controller != null, "New study controller must start in Play mode.");
             controller.requiresHeadset = false;
             controller.SessionOutputRoot = Path.Combine(Path.GetDirectoryName(Application.dataPath), "Library", "MemorabilityPlayChecks");
-            controller.Begin(new StudyConfiguration { participantId = "AUTOMATED_PILOT", pairId = "AUTOMATED_PAIR", runId = "AUTOMATED_RUN", seed = 17, pilot = true, drawingSeconds = 0 });
+            controller.Begin(new StudyConfiguration { participantId = "AUTOMATED_PILOT", pairId = "AUTOMATED_PAIR",
+                runId = "AUTOMATED_RUN", seed = 17, pilot = true, drawingSeconds = 0 });
             Check(controller.Protocol != null && controller.Error == null, "Automated pilot must start and create its isolated records.");
+            var participantDirectory = controller.Log.participantRecordingDirectory;
+            Check(Directory.GetDirectories(participantDirectory).Select(Path.GetFileName).OrderBy(name => name)
+                .SequenceEqual(new[] { "ED", "ED-LLM", "UD", "UD-LLM", "XD", "XD-LLM" }),
+                "Starting a session must create the six participant block folders.");
+            Check(Directory.GetDirectories(participantDirectory).All(block => Directory.GetDirectories(block).Length == 22),
+                "Each participant block must contain all 22 named gesture folders.");
             var stimulusAnchor = controller.cube.transform.parent.parent;
             Check(stimulusAnchor.name == "World-fixed study stimuli" && !stimulusAnchor.IsChildOf(Camera.main.transform),
                 "3D stimuli must be room-fixed rather than parented to the moving head camera.");
@@ -164,10 +171,10 @@ namespace MotionMind.Study
                 Check(controller.Error == null, "Every phase transition must succeed.");
                 yield return null;
             }
-            Check(count == 198 && protocol.Responses == 198, "Real scene/controller must complete exactly 198 opportunities.");
+            Check(count == 396 && protocol.Responses == 396, "The scene and controller must complete all six blocks.");
             Check(checkedUdCreation, "UD creation path must be exercised.");
             var events = File.ReadAllLines(Path.Combine(controller.Log.directory, "events.csv"));
-            Check(events.Count(line => line.Contains("\"response_performed\"")) == 197, "Performed response markers must reach disk for animated responses.");
+            Check(events.Count(line => line.Contains("\"response_performed\"")) == 395, "Performed response markers must reach disk for animated responses.");
             var woz = File.ReadAllLines(Path.Combine(controller.Log.directory, "woz-events.csv"));
             Check(woz.Any(line => line.Contains("\"Incorrect\"") && line.Contains("\"action_executed\"")),
                 "Alternative action and independent incorrect evaluation must reach the WoZ log.");
@@ -177,8 +184,10 @@ namespace MotionMind.Study
                 woz.Count(line => line.Contains("\"gesture_redefined\"")) == 1,
                 "Demonstration and redefinition must have separate events.");
             Check(events.Count(line => line.Contains("\"session_completed\"")) == 1, "Session completion must be recorded exactly once.");
-            Check(events.Count(line => line.Contains("\"pilot_tutorial_placeholder\"")) == 44, "Both 22-item assigned gesture sets must explicitly log their pilot placeholders.");
-            Check(File.ReadAllLines(Path.Combine(controller.Log.directory, "recall-coding.csv")).Length == 67, "All 66 recall coding rows must be exported.");
+            Check(events.Count(line => line.Contains("\"pilot_tutorial_placeholder\"")) == 88, "All assigned gesture blocks must explicitly log their pilot placeholders.");
+            var coding = File.ReadAllLines(Path.Combine(controller.Log.directory, "recall-coding.csv"));
+            Check(coding.Length == 133 && coding.Count(line => line.EndsWith("-LLM\"")) == 66,
+                "All 132 recall coding rows must be exported with the regular and LLM blocks distinguished.");
             Check(!string.IsNullOrEmpty(controller.phaseLabel.text) && controller.phaseLabel.text.Contains("complete"), "Participant display must show completion.");
         }
         void Check(bool success, string message) { assertions++; if (!success) throw new InvalidOperationException(message); }

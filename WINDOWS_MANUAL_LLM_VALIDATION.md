@@ -26,7 +26,7 @@ Meta references: [Unity camera setup](https://developers.meta.com/vr/documentati
 2. In OBS, open **Tools > WebSocket Server Settings**. Enable the WebSocket server on port `4455` and keep authentication enabled. To check for a listener, run `Get-NetTCPConnection -LocalPort 4455 -State Listen` in PowerShell. If another program owns the port, choose a free port in OBS and use that port in Unity.
 3. In Unity, open **Tools > MotionMind > Memorability Study Operator** and select **Run Memorability Study**. Use **Open OBS Studio** if needed. Unity automatically connects in Play mode at `ws://127.0.0.1:4455` by default. Under **Advanced Settings**, enter the matching password and select **Save OBS Settings**. Windows Credential Manager stores the password for that endpoint. **Clear Saved OBS Password** removes it.
 4. Make a short nonparticipant sample with **Start Test Recording** and **Stop Test Recording**. Open **Preview Test Recording**. Confirm the actual hand footage in the clip, then choose **Confirm I saw the intended hand footage**. An OBS connection or detected source alone does not verify the footage.
-5. For MKV preparation, install a Windows FFmpeg build and select `ffmpeg.exe` in **Advanced Settings**, or add its folder to Windows `PATH` and restart Unity. Check PATH with `ffmpeg -version`. MP4 recordings can be prepared without FFmpeg.
+5. If you use the legacy in-app MKV preparation, install a Windows FFmpeg build and select `ffmpeg.exe` in **Advanced Settings**, or add its folder to Windows `PATH` and restart Unity. Check PATH with `ffmpeg -version`.
 6. Run `MemorabilityStudyChecks.Run` in Unity and look for `MOTIONMIND_MEMORABILITY_CHECKS_OK` before a measured session.
 
 ### OBS pilot checks
@@ -37,7 +37,13 @@ Meta references: [Unity camera setup](https://developers.meta.com/vr/documentati
 - Interrupt the WebSocket mid-take and restore it. Confirm Unity reconnects, keeps the trial blocked, and preserves the attempt. If an active output cannot be attributed to the study, inspect it in OBS and stop it there if appropriate. Check the original OBS output, then flag the attempt or record another. An interrupted attempt with no verified copy must never appear saved.
 - Verify that Unity remains interactive during retries and saves and that Quest tracking remains responsive. Switch the OBS program scene and check that Unity asks for a new footage review.
 
-## Dry run with pilot data
+### Six-block storage check
+
+Start a pilot with a new participant ID. Use **Open participant recordings** under **Session details and files** to check the six block folders. In any trial, use **Open Gesture Folder** to verify that the folder name matches the cue. Save a clip and verify its phase and attempt in the filename and its path in the session's `recordings.csv`. Repeat in an `-LLM` block and use its locally saved clips for manual upload.
+
+## Legacy assisted-session validation
+
+These steps apply to the earlier three-block workflow with an in-app assistance panel.
 
 1. Start a pilot assisted session with approved external processing selected. Verify OBS is connected and the test footage has been reviewed. In Quest, confirm the requested cue is readable and the study objects are stable.
 2. Start recording, perform a sample gesture, then **Stop & Save**. Confirm the current attempt is marked saved. Optionally record a second attempt and choose the intended saved attempt in the assistance panel.

@@ -272,9 +272,21 @@ namespace MotionMind.Study
                     materials.ValidateMeasuredSession();
                 }
                 var protocol = new MemorabilityProtocol(configuration);
-                string outputRoot = SessionOutputRoot ?? Path.Combine(ResearchStorage.PrepareRoot(configuration.researchDataDirectory),
-                    ResearchStorage.SafeId(configuration.participantId), configuration.condition == "assisted" ? "LLM_Assisted" : "Baseline");
-                var log = new MemorabilitySessionLog(protocol, materials, Now, outputRoot);
+                string researchRoot = SessionOutputRoot ?? ResearchStorage.PrepareRoot(configuration.researchDataDirectory);
+                string participantFolder = ResearchStorage.SafeId(protocol.configuration.participantId);
+                string participantRecordings = null;
+                string outputRoot;
+                if (protocol.configuration.includeLlmBlocks) {
+                    participantRecordings = Path.Combine(researchRoot, participantFolder);
+                    outputRoot = Path.Combine(researchRoot, "Study Sessions", participantFolder);
+                    foreach (var block in protocol.blocks)
+                        for (int referent = 1; referent <= StudyReferents.Prompts.Length; referent++)
+                            Directory.CreateDirectory(ResearchStorage.GestureDirectory(participantRecordings, block, referent));
+                } else {
+                    outputRoot = SessionOutputRoot ?? Path.Combine(researchRoot, participantFolder,
+                        configuration.condition == "assisted" ? "LLM_Assisted" : "Baseline");
+                }
+                var log = new MemorabilitySessionLog(protocol, materials, Now, outputRoot, participantRecordings);
                 Protocol = protocol;
                 Log = log;
                 Recording.BeginSession(log, protocol, this);

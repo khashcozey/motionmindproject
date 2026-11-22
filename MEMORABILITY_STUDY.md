@@ -12,12 +12,12 @@ scene is not used to judge or execute measured gestures.
 ## What is implemented
 
 - Three gesture sources: ED (elicitation-defined), UD (user-defined), XD (expert-defined).
-- Table II block orders: group 1 ED → UD → XD; group 2 XD → ED → UD;
-  group 3 UD → XD → ED. Assign groups using the study's enrollment schedule.
+- Groups 1–3 start with the regular blocks. Groups 4–6 start with the LLM blocks.
+  Each group uses the same source order for both sets of blocks.
 - For every referent, training/creation immediately followed by reinforcement of
   that same referent. Repeat for all 22 referents in the block.
 - A 300-second drawing interval, a PC alarm when it expires, instructions to be read
-  aloud, and 22 recall trials. Repeat for all three gesture sources: 198 opportunities.
+  aloud, and 22 recall trials per block. The six blocks total 396 opportunities.
 - Assigned tutorial playback during ED/XD training. UD training asks the participant
   to create a gesture. Tutorials cannot be shown through the operator controls in recall.
 - Separate researcher commands for response animation, no gesture attempt, and next cue.
@@ -110,7 +110,31 @@ participant's gesture choices; match any familiarization to the agreed protocol.
 
 ## Data and scoring
 
-Records go to `Application.persistentDataPath/MemorabilitySessions/<unique-session-id>/`:
+The Memorability Study Operator runs six blocks per participant.
+
+| Latin-square group | Block order |
+| --- | --- |
+| 1 | ED → UD → XD → ED-LLM → UD-LLM → XD-LLM |
+| 2 | XD → ED → UD → XD-LLM → ED-LLM → UD-LLM |
+| 3 | UD → XD → ED → UD-LLM → XD-LLM → ED-LLM |
+| 4 | ED-LLM → UD-LLM → XD-LLM → ED → UD → XD |
+| 5 | XD-LLM → ED-LLM → UD-LLM → XD → ED → UD |
+| 6 | UD-LLM → XD-LLM → ED-LLM → UD → XD → ED |
+
+Every block uses training, reinforcement, the drawing interval and recall. The seed
+sets separate learning and recall orders for each block. The LLM blocks follow the
+same researcher controls and save footage for manual LLM review.
+
+The selected **Research Data Directory** contains a participant folder with `UD`, `XD`,
+`ED`, `UD-LLM`, `XD-LLM` and `ED-LLM` subfolders. Each block contains a folder per
+gesture named using the cue shown in Unity. For example,
+`p002/UD-LLM/Roll yellow cube clockwise/` holds clips from each phase and any retries.
+Use **Open Gesture Folder** for the current cue or **Open participant recordings**
+under **Session details and files**. Unity saves the clips locally for manual upload.
+
+Session records go to `Study Sessions/<participant>/Session_<unique-session-id>/`
+under the same research directory. The default research directory is
+`Application.persistentDataPath/MemorabilitySessions`.
 
 - `session.json`: participant label, pilot flag, group, seed, actual learning/recall
   orders, recording reference, materials provenance/hash, versions, and adaptations.
@@ -119,8 +143,9 @@ Records go to `Application.persistentDataPath/MemorabilitySessions/<unique-sessi
   and computer locales do not change its column structure.
 - `materials-manifest.json`: an exact copy of the supplied manifest when one is used;
   its raw file SHA-256 matches the hash in session metadata. Retain the media separately.
-- `recall-coding.csv`: 66 rows, one per source/referent, with blank scores and coder
-  fields. This app does not infer success from an object animation.
+- `recordings.csv`: recording attempts and paths relative to the session directory.
+- `recall-coding.csv`: 132 rows, one per block and referent, with blank scores and coder
+  fields. The block label identifies the regular or LLM block.
 
 Match event markers to the external video using the session/recording reference and
 recorded synchronization notes. ED/XD recall must be compared with the participant's
@@ -131,9 +156,7 @@ Scoring and coder agreement remain an external video-analysis step.
 
 An I/O failure stops further session actions and shows an error. Events already
 written are retained. CSVs are event records, not a resumable application checkpoint.
-The baseline path does not capture participant video/audio. Assisted recall stores
-raw camera JPEG sequences only when a compatible MRUK camera component is available;
-see `instant_backend/README.md`. No audio or hand-pose dataset is captured. An `animation_command` event means the researcher issued that command,
+All six blocks use the same OBS capture. An `animation_command` event means the researcher issued that command,
 not that rendering or a participant's correctness was independently verified.
 
 ## Verification
@@ -144,7 +167,7 @@ Run these Unity batch entry points, with separate log files:
   full schedules for all groups, phase/timing guards, saved orders, CSV/coding exports,
   material validation, and scene/Animator wiring.
 - `MotionMind.Editor.MemorabilityStudySmokeTest.Run` with `-batchmode -nographics`
-  and **without** `-quit`: the actual scene/controller runs a 198-opportunity pilot,
+  and **without** `-quit`: the actual scene/controller runs a 396-opportunity pilot,
   checks create-object visibility and on-disk event counts, then exits. It disables
   headset startup for that test and restores the XR setting afterward.
 
@@ -154,10 +177,9 @@ a zero-second pilot distraction interval; it does not validate original video de
 headset presentation, physical gesture recording, or the five-minute experience in a
 participant session. The non-pilot model timing is covered separately by clock tests.
 
-## Optional Instant assistance
+## Legacy Instant assistance
 
-The baseline run remains researcher-operated. For a linked assisted run, use the
-condition and pair/run fields in the operator window. See `instant_backend/README.md`
+The legacy three-block assisted workflow is documented in `instant_backend/README.md`
 for backend startup, camera prerequisites, capture/replay controls, data records,
 and the explicit offline evaluation workflow. Meta XR Core and MRUK are pinned to
 209.0.0 through Unity Package Manager. The study scene and Meta project config have
