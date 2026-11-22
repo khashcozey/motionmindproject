@@ -38,7 +38,6 @@ namespace MotionMind.Editor
             EditorSceneManager.SaveScene(manager.gameObject.scene);
             AssetDatabase.SaveAssets();
 
-            // Capture is still created only when an assisted run starts; baseline runs do not acquire frames.
             Debug.Log("MOTIONMIND_MRUK_CONFIGURED: " + typeof(Meta.XR.PassthroughCameraAccess).FullName +
                 " installed; project camera capability and study permission request enabled. Verify raw frames over Link separately.");
         }
@@ -102,18 +101,24 @@ namespace MotionMind.Editor
             Debug.Log("MOTIONMIND_MEMORABILITY_SCENE_OK: separate WoZ study scene created; practice scenes unchanged.");
         }
 
-        [MenuItem("Tools/MotionMind/Run Memorability Study")]
-        public static void RunStudy()
+        internal static void OpenQuestStudyScene()
         {
-            if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Stop Play before starting a new study run.");
             if (!File.Exists(ScenePath)) CreateScene();
             var general = UnityEditor.XR.Management.XRGeneralSettingsPerBuildTarget.XRGeneralSettingsForBuildTarget(UnityEditor.BuildTargetGroup.Standalone);
             general.InitManagerOnStart = true;
             EditorUtility.SetDirty(general);
             AssetDatabase.SaveAssets();
             EditorSceneManager.OpenScene(ScenePath);
+        }
+
+        [MenuItem("Tools/MotionMind/Run Memorability Study")]
+        public static void RunStudy()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Stop Play before starting a new study run.");
+            OpenQuestStudyScene();
             MemorabilityStudyOperator.Open();
             EditorApplication.isPlaying = true;
+            QuestCameraPreview.OpenForStudy();
         }
     }
 }
