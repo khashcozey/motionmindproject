@@ -5,6 +5,7 @@ import json
 import uuid
 from pathlib import Path
 from urllib.request import Request, urlopen
+from instant_backend.app import MAX_FRAMES
 
 
 def main():
@@ -15,8 +16,8 @@ def main():
     parser.add_argument('--max-frames', type=int, default=20)
     args = parser.parse_args()
     entries = json.loads(Path(args.manifest).read_text())
-    if not 2 <= args.max_frames <= 24:
-        parser.error('max-frames must be 2..24')
+    if not 2 <= args.max_frames <= MAX_FRAMES:
+        parser.error(f'max-frames must be 2..{MAX_FRAMES}')
     with Path(args.output).open('w') as out:
         for entry in entries:
             directory = Path(entry['clip_directory'])
