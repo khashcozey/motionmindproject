@@ -763,7 +763,7 @@ namespace MotionMind.Study
                     phaseLabel.text = "Session stopped";
                     promptLabel.text = "Please wait for the researcher.";
                 }
-                Debug.LogError("Memorability study: " + Error);
+                Debug.LogError("Memorability study: " + error, this);
             }
         }
 

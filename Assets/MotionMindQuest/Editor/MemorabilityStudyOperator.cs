@@ -1,5 +1,8 @@
 using System;
 using System.IO;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using MotionMind.Study;
 using UnityEditor;
 using UnityEngine;
@@ -10,15 +13,18 @@ namespace MotionMind.Editor
     {
         StudyConfiguration configuration = new StudyConfiguration { pairId = "", runId = "" };
         string note = "";
-        string obsPassword = "", invalidReason = "";
+        const string ObsEndpointKey = "MotionMind.ObsEndpoint";
+        string obsEndpoint, obsSetupMessage, reviewedTestFile;
+        [NonSerialized] string obsPassword;
+        ObsGestureRecording configuredRecording;
+        bool launchingObs, obsSettingsDirty;
+        string invalidReason = "";
         int manualRecordingIndex, manualPredictionIndex;
         string displayedTrialKey, selectedRecordingId;
-        bool showRecordingSettings = true, showSessionDetails, showRecordingRecovery, showAssistanceRecovery, showLegacyCapture;
+        bool showRecordingSettings, showSessionDetails, showRecordingRecovery, showAssistanceRecovery, showLegacyCapture;
         string manualResponse = "", manualModel = "ChatGPT Plus", manualReason = "", manualConfidence = "Medium";
-        string ffmpegPath = EditorPrefs.GetString("MotionMind.FfmpegExecutable", "");
-        string researchRoot = EditorPrefs.GetString("MotionMind.ResearchDataDirectory", "");
-        KeyCode recordingStartKey = (KeyCode)EditorPrefs.GetInt("MotionMind.ObsStartKey", (int)KeyCode.F8);
-        KeyCode recordingStopKey = (KeyCode)EditorPrefs.GetInt("MotionMind.ObsStopKey", (int)KeyCode.F9);
+        string ffmpegPath, researchRoot;
+        KeyCode recordingStartKey, recordingStopKey;
         Vector2 scroll;
         int replayIndex;
         Texture2D replayTexture;
@@ -33,6 +39,24 @@ namespace MotionMind.Editor
             window.minSize = new Vector2(560, 620);
             window.Show();
         }
+        void OnEnable()
+        {
+            ffmpegPath = EditorPrefs.GetString("MotionMind.FfmpegExecutable", "");
+            researchRoot = EditorPrefs.GetString("MotionMind.ResearchDataDirectory", "");
+            recordingStartKey = (KeyCode)EditorPrefs.GetInt("MotionMind.ObsStartKey", (int)KeyCode.F11);
+            recordingStopKey = (KeyCode)EditorPrefs.GetInt("MotionMind.ObsStopKey", (int)KeyCode.F12);
+            obsEndpoint = EditorPrefs.GetString(ObsEndpointKey, ObsGestureRecording.DefaultEndpoint);
+            LoadObsPassword();
+        }
+
+        void LoadObsPassword()
+        {
+            obsPassword = "";
+            if (Application.platform != RuntimePlatform.WindowsEditor) return;
+            try { obsPassword = ObsCredential.Read(obsEndpoint); }
+            catch (Win32Exception error) { obsSetupMessage = "Could not read Windows credentials. " + error.Message; }
+        }
+
         void OnInspectorUpdate()
         {
             if (replayPlaying && EditorApplication.timeSinceStartup - replayLastStep >= 0.125) {
@@ -57,40 +81,237 @@ namespace MotionMind.Editor
             try { Draw(); } finally { EditorGUILayout.EndScrollView(); }
         }
 
+        void DrawObsConnection(ObsGestureRecording recording)
+        {
+            if (recording != null && configuredRecording != recording) {
+                configuredRecording = recording;
+                string savedEndpoint = EditorPrefs.GetString(ObsEndpointKey, ObsGestureRecording.DefaultEndpoint);
+                string savedPassword = obsPassword;
+                if (obsSettingsDirty && Application.platform == RuntimePlatform.WindowsEditor) {
+                    try { savedPassword = ObsCredential.Read(savedEndpoint); }
+                    catch (Win32Exception error) {
+                        savedPassword = "";
+                        obsSetupMessage = "Could not read Windows credentials. " + error.Message;
+                    }
+                }
+                recording.Connect(savedEndpoint, savedPassword);
+            }
+
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            EditorGUILayout.LabelField("OBS", recording?.ConnectionStatus ?? "Start Play to connect", EditorStyles.boldLabel);
+            if (recording?.ConnectionStatus == "OBS Not Running")
+                EditorGUILayout.HelpBox("Open OBS Studio, then enable its WebSocket server under Tools > WebSocket Server Settings.", MessageType.Info);
+            else if (recording?.ConnectionStatus == "Disconnected")
+                EditorGUILayout.HelpBox("Check OBS WebSocket Server Settings and make sure the port matches. Unity will retry automatically.", MessageType.Warning);
+            else if (recording?.ConnectionStatus == "Authentication Failed")
+                EditorGUILayout.HelpBox("Update the password in Advanced Settings, then reconnect.", MessageType.Warning);
+            if (!string.IsNullOrEmpty(recording?.SceneWarning))
+                EditorGUILayout.HelpBox(recording.SceneWarning, MessageType.Warning);
+            if (!string.IsNullOrEmpty(obsSetupMessage))
+                EditorGUILayout.HelpBox(obsSetupMessage, MessageType.Info);
+            EditorGUILayout.BeginHorizontal();
+            using (new EditorGUI.DisabledScope(recording == null || !recording.CanConnect || recording.Active || obsSettingsDirty))
+                if (GUILayout.Button(recording?.ConnectionStatus == "Connected" ? "Reconnect" : "Connect"))
+                    recording.Connect(obsEndpoint, obsPassword);
+            using (new EditorGUI.DisabledScope(launchingObs || Application.platform != RuntimePlatform.WindowsEditor))
+                if (GUILayout.Button("Open OBS Studio")) LaunchObs();
+            EditorGUILayout.EndHorizontal();
+
+            showRecordingSettings = EditorGUILayout.Foldout(showRecordingSettings, "Advanced Settings", true);
+            if (showRecordingSettings) {
+                EditorGUI.BeginChangeCheck();
+                string endpoint = EditorGUILayout.TextField("WebSocket endpoint", obsEndpoint);
+                if (EditorGUI.EndChangeCheck()) {
+                    obsEndpoint = endpoint;
+                    LoadObsPassword();
+                    obsSettingsDirty = true;
+                }
+                EditorGUI.BeginChangeCheck();
+                obsPassword = EditorGUILayout.PasswordField("WebSocket password", obsPassword);
+                if (EditorGUI.EndChangeCheck()) obsSettingsDirty = true;
+                using (new EditorGUI.DisabledScope(recording != null && (!recording.CanConnect || recording.Active))) {
+                    if (GUILayout.Button("Save OBS Settings")) SaveObsSettings(recording);
+                    if (GUILayout.Button("Clear Saved OBS Password")) ClearObsPassword(recording);
+                }
+                EditorGUI.BeginChangeCheck();
+                ffmpegPath = EditorGUILayout.TextField("FFmpeg executable", ffmpegPath);
+                bool ffmpegChanged = EditorGUI.EndChangeCheck();
+                if (GUILayout.Button("Select ffmpeg.exe")) {
+                    var selected = EditorUtility.OpenFilePanel("Select ffmpeg.exe", "", "exe");
+                    if (!string.IsNullOrEmpty(selected)) { ffmpegPath = selected; ffmpegChanged = true; }
+                }
+                if (ffmpegChanged) EditorPrefs.SetString("MotionMind.FfmpegExecutable", ffmpegPath);
+                EditorGUILayout.HelpBox("In OBS, open Tools > WebSocket Server Settings. Enable the server, retain authentication, and match the port and password here. If 4455 is in use, choose a free port in OBS and update the endpoint. FFmpeg is needed for MKV preparation.", MessageType.Info);
+                if (!string.IsNullOrEmpty(recording?.ConnectionDetails))
+                    EditorGUILayout.HelpBox(recording.ConnectionDetails, MessageType.Info);
+            }
+
+            if (recording != null) DrawObsTest(recording);
+            EditorGUILayout.EndVertical();
+        }
+
+        void SaveObsSettings(ObsGestureRecording recording)
+        {
+            if (!Uri.TryCreate(obsEndpoint.Trim(), UriKind.Absolute, out var endpoint) || endpoint.Scheme != "ws" ||
+                !endpoint.IsLoopback || !string.IsNullOrEmpty(endpoint.UserInfo) || !string.IsNullOrEmpty(endpoint.Query) ||
+                !string.IsNullOrEmpty(endpoint.Fragment)) {
+                obsSetupMessage = "Enter a local ws:// endpoint, such as " + ObsGestureRecording.DefaultEndpoint;
+                return;
+            }
+            try {
+                if (Application.platform == RuntimePlatform.WindowsEditor) ObsCredential.Write(endpoint.AbsoluteUri, obsPassword);
+                else if (!string.IsNullOrEmpty(obsPassword)) {
+                    obsSetupMessage = "Saving OBS passwords requires Windows Credential Manager.";
+                    return;
+                }
+                obsEndpoint = endpoint.AbsoluteUri;
+                EditorPrefs.SetString(ObsEndpointKey, obsEndpoint);
+                obsSettingsDirty = false;
+                obsSetupMessage = null;
+                recording?.Connect(obsEndpoint, obsPassword);
+            } catch (Win32Exception error) { obsSetupMessage = "Could not save Windows credentials. " + error.Message; }
+        }
+
+        void ClearObsPassword(ObsGestureRecording recording)
+        {
+            string savedEndpoint = EditorPrefs.GetString(ObsEndpointKey, ObsGestureRecording.DefaultEndpoint);
+            try {
+                if (Application.platform == RuntimePlatform.WindowsEditor) ObsCredential.Write(savedEndpoint, "");
+                obsEndpoint = savedEndpoint;
+                obsPassword = "";
+                obsSettingsDirty = false;
+                obsSetupMessage = "Saved OBS password cleared.";
+                recording?.Connect(obsEndpoint, "");
+            } catch (Win32Exception error) { obsSetupMessage = "Could not clear Windows credentials. " + error.Message; }
+        }
+
+        async void LaunchObs()
+        {
+            launchingObs = true;
+            try {
+                obsSetupMessage = await Task.Run(() => {
+                    foreach (string variable in new[] { "ProgramW6432", "ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA" }) {
+                        string root = Environment.GetEnvironmentVariable(variable);
+                        if (string.IsNullOrEmpty(root)) continue;
+                        foreach (string folder in new[] { "obs-studio", Path.Combine("Programs", "obs-studio") }) {
+                            string executable = Path.Combine(root, folder, "bin", "64bit", "obs64.exe");
+                            if (!File.Exists(executable)) continue;
+                            using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(executable) {
+                                WorkingDirectory = Path.GetDirectoryName(executable), UseShellExecute = true
+                            })) { }
+                            return null;
+                        }
+                    }
+                    return "OBS Studio was not found in the usual locations. Open it from the Windows Start menu.";
+                });
+            } catch (Exception error) { obsSetupMessage = "Could not open OBS Studio. " + error.Message; }
+            finally { launchingObs = false; Repaint(); }
+        }
+
+        static class ObsCredential
+        {
+            const int NotFound = 1168;
+            const int Generic = 1;
+            const int LocalMachine = 2;
+
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+            struct Credential
+            {
+                public uint flags, type;
+                public string targetName, comment;
+                public System.Runtime.InteropServices.ComTypes.FILETIME lastWritten;
+                public uint credentialBlobSize;
+                public IntPtr credentialBlob;
+                public uint persist, attributeCount;
+                public IntPtr attributes;
+                public string targetAlias, userName;
+            }
+
+            [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+            static extern bool CredRead(string target, int type, int flags, out IntPtr credential);
+            [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+            static extern bool CredWrite(ref Credential credential, int flags);
+            [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+            static extern bool CredDelete(string target, int type, int flags);
+            [DllImport("advapi32.dll")]
+            static extern void CredFree(IntPtr credential);
+
+            static string Target(string endpoint) => "MotionMind/OBS/" +
+                (Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) ? uri.AbsoluteUri : endpoint);
+
+            public static string Read(string endpoint)
+            {
+                if (!CredRead(Target(endpoint), Generic, 0, out IntPtr pointer)) {
+                    int error = Marshal.GetLastWin32Error();
+                    if (error == NotFound) return "";
+                    throw new Win32Exception(error);
+                }
+                try {
+                    var credential = Marshal.PtrToStructure<Credential>(pointer);
+                    return credential.credentialBlobSize == 0 ? "" :
+                        Marshal.PtrToStringUni(credential.credentialBlob, (int)credential.credentialBlobSize / sizeof(char));
+                } finally { CredFree(pointer); }
+            }
+
+            public static void Write(string endpoint, string password)
+            {
+                string target = Target(endpoint);
+                if (string.IsNullOrEmpty(password)) {
+                    if (!CredDelete(target, Generic, 0)) {
+                        int error = Marshal.GetLastWin32Error();
+                        if (error != NotFound) throw new Win32Exception(error);
+                    }
+                    return;
+                }
+                IntPtr blob = Marshal.StringToCoTaskMemUni(password);
+                try {
+                    var credential = new Credential {
+                        type = Generic, targetName = target, persist = LocalMachine,
+                        credentialBlob = blob, credentialBlobSize = (uint)(password.Length * sizeof(char))
+                    };
+                    if (!CredWrite(ref credential, 0)) throw new Win32Exception(Marshal.GetLastWin32Error());
+                } finally { Marshal.ZeroFreeCoTaskMemUnicode(blob); }
+            }
+        }
+
+        void DrawObsTest(ObsGestureRecording recording)
+        {
+            if (recording.FootageVerified && !showRecordingSettings) return;
+            EditorGUILayout.HelpBox("Before recording gestures, make a short test and check that it shows the intended Meta Quest 3 hand footage.", MessageType.Info);
+            if (recording.ShowTestStatus) EditorGUILayout.LabelField(recording.RecordingStatus);
+            EditorGUILayout.BeginHorizontal();
+            using (new EditorGUI.DisabledScope(!recording.CanStartTest))
+                if (GUILayout.Button("Start Test Recording")) {
+                    reviewedTestFile = null;
+                    recording.StartTest();
+                }
+            using (new EditorGUI.DisabledScope(!recording.CanStopTest))
+                if (GUILayout.Button("Stop Test Recording")) recording.StopTest();
+            using (new EditorGUI.DisabledScope(recording.LastTestFile == null))
+                if (GUILayout.Button("Preview Test Recording")) {
+                    EditorUtility.OpenWithDefaultApp(recording.LastTestFile);
+                    reviewedTestFile = recording.LastTestFile;
+                }
+            EditorGUILayout.EndHorizontal();
+            using (new EditorGUI.DisabledScope(!recording.CanVerifyFootage || recording.FootageVerified || reviewedTestFile != recording.LastTestFile))
+                if (GUILayout.Button(recording.FootageVerified ? "Hand footage verified" : "Confirm I saw the intended hand footage"))
+                    recording.ConfirmFootage();
+            if (recording.ShowTestStatus && !string.IsNullOrEmpty(recording.Error))
+                EditorGUILayout.HelpBox(recording.Error, MessageType.Warning);
+        }
+
         void DrawRecording(MemorabilityStudyController study)
         {
             var recording = study.Recording;
-            EditorGUILayout.Space();
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
-            EditorGUILayout.LabelField("1  •  Record gesture", EditorStyles.boldLabel);
-            showRecordingSettings = EditorGUILayout.Foldout(showRecordingSettings, "OBS connection and storage", true);
-            if (showRecordingSettings) {
-                EditorGUILayout.LabelField("Research Data Directory", study.Protocol.configuration.researchDataDirectory == "" ?
-                    Path.Combine(Application.persistentDataPath, "MemorabilitySessions") : study.Protocol.configuration.researchDataDirectory);
-                recording.Endpoint = EditorGUILayout.TextField("OBS endpoint", recording.Endpoint);
-                obsPassword = EditorGUILayout.PasswordField("OBS password", obsPassword);
-            EditorGUILayout.BeginHorizontal();
-            using (new EditorGUI.DisabledScope(recording.Busy || recording.ConnectionStatus == "Connected"))
-                if (GUILayout.Button("Connect OBS")) recording.Connect(obsPassword);
-            using (new EditorGUI.DisabledScope(recording.Busy || recording.BlocksTrial || recording.ConnectionStatus != "Connected"))
-                if (GUILayout.Button("Disconnect OBS")) recording.Disconnect();
-            EditorGUILayout.EndHorizontal();
-                ffmpegPath = EditorGUILayout.TextField("FFmpeg executable", ffmpegPath);
-                if (GUILayout.Button("Select ffmpeg.exe")) {
-                    var selected = EditorUtility.OpenFilePanel("Select ffmpeg.exe", Path.GetDirectoryName(ffmpegPath) ?? "", "exe");
-                    if (!string.IsNullOrEmpty(selected)) ffmpegPath = selected;
-                }
-                EditorPrefs.SetString("MotionMind.FfmpegExecutable", ffmpegPath);
-                study.ManualLlm.FfmpegExecutable = ffmpegPath;
-                if (ManualLlmAssistance.ResolveFfmpeg(ffmpegPath, Environment.GetEnvironmentVariable("PATH")) == null)
-                    EditorGUILayout.HelpBox("MKV preparation needs FFmpeg. Install the Windows FFmpeg build, add its bin folder to PATH and restart Unity, or select ffmpeg.exe above. MP4 recordings can be copied without FFmpeg.", MessageType.Info);
-            }
-            EditorGUILayout.LabelField("Connection", recording.ConnectionStatus);
-            EditorGUILayout.LabelField("Recording", recording.RecordingStatus);
+            EditorGUILayout.LabelField("Record gesture", EditorStyles.boldLabel);
+            string status = recording.RecordingStatus;
+            if (recording.CanStart) status = "Ready to Record";
+            else if (status == "Ready to Record" && !recording.FootageVerified) status = "Verify test footage to record";
+            EditorGUILayout.LabelField("Recording", status);
             EditorGUILayout.LabelField("Duration", TimeSpan.FromSeconds(recording.Duration).ToString(@"hh\:mm\:ss"));
             EditorGUILayout.LabelField("Current attempt", recording.CurrentAttemptNumber.ToString());
-            EditorGUILayout.LabelField("Last saved", recording.LastFinalized == null ? "None" :
-                "Attempt " + recording.LastFinalized.attemptNumber + " — " + Path.GetFileName(recording.LastSavedFile));
+            if (recording.LastSavedFile != null) EditorGUILayout.LabelField("Last saved", Path.GetFileName(recording.LastSavedFile));
             if (!string.IsNullOrEmpty(recording.Error)) EditorGUILayout.HelpBox(recording.Error, MessageType.Error);
             EditorGUILayout.BeginHorizontal();
             using (new EditorGUI.DisabledScope(!recording.CanStart))
@@ -99,22 +320,21 @@ namespace MotionMind.Editor
                 if (GUILayout.Button("Stop & Save (" + recordingStopKey + ")")) recording.StopAndSave();
             EditorGUILayout.EndHorizontal();
             EditorGUILayout.BeginHorizontal();
-            using (new EditorGUI.DisabledScope(string.IsNullOrEmpty(recording.LastSavedFile) || !File.Exists(recording.LastSavedFile)))
+            using (new EditorGUI.DisabledScope(recording.LastSavedFile == null))
                 if (GUILayout.Button("Preview Recording")) EditorUtility.OpenWithDefaultApp(recording.LastSavedFile);
+            using (new EditorGUI.DisabledScope(!Directory.Exists(recording.RecordingFolder)))
+                if (GUILayout.Button("Open Recording Folder")) EditorUtility.RevealInFinder(recording.RecordingFolder);
+            EditorGUILayout.EndHorizontal();
             using (new EditorGUI.DisabledScope(!recording.CanRetry))
                 if (GUILayout.Button("Record Another Attempt")) recording.RecordAnotherAttempt();
-            EditorGUILayout.EndHorizontal();
-            showRecordingRecovery = EditorGUILayout.Foldout(showRecordingRecovery, "Recording recovery and files", true);
+            showRecordingRecovery = EditorGUILayout.Foldout(showRecordingRecovery, "Recording recovery", true);
             if (showRecordingRecovery) {
-            invalidReason = EditorGUILayout.TextField("Invalid reason", invalidReason);
-            using (new EditorGUI.DisabledScope(!recording.CanFlagInvalid || string.IsNullOrWhiteSpace(invalidReason)))
-                if (GUILayout.Button("Flag Recording as Invalid")) { recording.FlagInvalid(invalidReason); invalidReason = ""; }
-            using (new EditorGUI.DisabledScope(string.IsNullOrEmpty(recording.RecordingFolder) || !Directory.Exists(recording.RecordingFolder)))
-                if (GUILayout.Button("Open Recording Folder")) EditorUtility.RevealInFinder(recording.RecordingFolder);
+                invalidReason = EditorGUILayout.TextField("Invalid reason", invalidReason);
+                using (new EditorGUI.DisabledScope(!recording.CanFlagInvalid || string.IsNullOrWhiteSpace(invalidReason)))
+                    if (GUILayout.Button("Flag Recording as Invalid")) { recording.FlagInvalid(invalidReason); invalidReason = ""; }
             }
             EditorGUILayout.EndVertical();
         }
-
 
         void DrawManualLlm(MemorabilityStudyController study)
         {
@@ -308,10 +528,12 @@ namespace MotionMind.Editor
             var study = UnityEngine.Object.FindObjectOfType<MemorabilityStudyController>();
             if (!EditorApplication.isPlaying) {
                 EditorGUILayout.HelpBox("Use Run Memorability Study, then enter the session details here. This does not start a participant record automatically.", MessageType.Info);
+                DrawObsConnection(null);
                 if (GUILayout.Button("Run Memorability Study")) { MemorabilityStudySetup.RunStudy(); GUIUtility.ExitGUI(); }
                 return;
             }
             if (study == null) { EditorGUILayout.HelpBox("The memorability scene is not active. Stop Play and use Run Memorability Study.", MessageType.Warning); return; }
+            DrawObsConnection(study.Recording);
             if (study.Error != null) EditorGUILayout.HelpBox(study.Error, MessageType.Error);
             if (study.Protocol == null) {
                 configuration.pairId = EditorGUILayout.TextField("Pair / study ID", configuration.pairId);
@@ -368,13 +590,22 @@ namespace MotionMind.Editor
                     EditorPrefs.SetInt("MotionMind.ObsStartKey", (int)recordingStartKey);
                     EditorPrefs.SetInt("MotionMind.ObsStopKey", (int)recordingStopKey);
                 }
-                EditorGUILayout.HelpBox("Configure OBS to capture the physical gesture camera. Connect OBS after beginning the session; recordings are copied to the selected research directory.", MessageType.Info);
+
                 bool shortcutConflict = recordingStartKey == recordingStopKey ||
                     recordingStartKey == KeyCode.UpArrow || recordingStopKey == KeyCode.UpArrow ||
                     recordingStartKey == KeyCode.RightArrow || recordingStopKey == KeyCode.RightArrow;
-                using (new EditorGUI.DisabledScope(shortcutConflict))
+                if (study.Recording.BlocksTrial) {
+                    string details = study.Recording.RecordingStatus;
+                    if (study.Recording.Uncertain || details == "OBS recording outside study")
+                        details += " Check OBS and stop the active recording there if appropriate.";
+                    else if (study.Recording.CanStopTest)
+                        details += " Use Stop Test Recording above.";
+                    EditorGUILayout.HelpBox("Session start is paused while OBS is busy or its recording state is unresolved. " + details,
+                        MessageType.Warning);
+                }
+                using (new EditorGUI.DisabledScope(shortcutConflict || study.Recording.BlocksTrial))
                     if (GUILayout.Button("Begin participant session")) {
-                        QuestCameraPreview.StopForStudySession();
+                        QuestCameraPreview.OpenForStudy();
                         study.Begin(configuration);
                     }
                 return;
@@ -436,7 +667,9 @@ namespace MotionMind.Editor
             note = EditorGUILayout.TextField("Researcher note", note);
             if (GUILayout.Button("Record note / video synchronization marker")) { study.AddNote(note); note = ""; }
             if (GUILayout.Button("Abort session"))
-                if (EditorUtility.DisplayDialog("End this session?", "Existing records will be retained and the session marked aborted.", "Abort", "Continue")) study.Abort();
+                if (EditorUtility.DisplayDialog("End this session?",
+                    "This will stop and save any confirmed study recording, retain existing records, and mark the session aborted.",
+                    "Abort", "Continue")) study.Abort();
         }
     }
 }

@@ -33,7 +33,7 @@ namespace MotionMind.Study
         public string Confidence { get; private set; }
         public string ModelLabel { get; private set; }
         public bool PredictionRecorded { get; private set; }
-        public bool FeedbackVisible => feedback != null && feedback.gameObject.activeSelf;
+        public bool FeedbackVisible => feedbackPanel != null && feedbackPanel.activeSelf;
         public bool FeedbackShownThisTrial { get; private set; }
         public bool Resolved { get; private set; }
         public bool Skipped { get; private set; }
@@ -98,15 +98,25 @@ namespace MotionMind.Study
         public bool CanRecord => Eligible && owner.Evaluation != null && !Preparing && !owner.Recording.BlocksTrial && !Resolved;
         public bool BlocksAdvance => Eligible && !Resolved;
 
+        GameObject feedbackPanel;
+
         public void Initialize(MemorabilityStudyController controller, Text promptLabel)
         {
             owner = controller;
-            var go = new GameObject("Manual LLM participant feedback", typeof(RectTransform), typeof(Image), typeof(Text));
-            go.transform.SetParent(promptLabel.transform.parent, false);
-            var background = go.GetComponent<Image>();
+            feedbackPanel = new GameObject("Manual LLM participant feedback", typeof(RectTransform), typeof(Image));
+            feedbackPanel.SetActive(false);
+            var panel = (RectTransform)feedbackPanel.transform;
+            panel.SetParent(promptLabel.transform.parent, false);
+            panel.anchorMin = panel.anchorMax = panel.pivot = new Vector2(0.5f, 0.5f);
+            panel.anchoredPosition3D = new Vector3(0, -225, 0);
+            panel.sizeDelta = new Vector2(1000, 180);
+            var background = feedbackPanel.GetComponent<Image>();
             background.color = new Color(0.04f, 0.07f, 0.12f, 0.93f);
             background.raycastTarget = false;
-            feedback = go.GetComponent<Text>();
+
+            var label = new GameObject("Feedback text", typeof(RectTransform), typeof(Text));
+            label.transform.SetParent(panel, false);
+            feedback = label.GetComponent<Text>();
             feedback.font = promptLabel.font;
             feedback.fontSize = 42;
             feedback.fontStyle = FontStyle.Bold;
@@ -116,10 +126,9 @@ namespace MotionMind.Study
             feedback.verticalOverflow = VerticalWrapMode.Overflow;
             feedback.raycastTarget = false;
             var rect = feedback.rectTransform;
-            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
-            rect.anchoredPosition3D = new Vector3(0, -225, 0);
-            rect.sizeDelta = new Vector2(1000, 180);
-            go.SetActive(false);
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = rect.offsetMax = Vector2.zero;
         }
         void Event(string name, string detail = "")
         {
@@ -137,7 +146,7 @@ namespace MotionMind.Study
         public void ResetTrial()
         {
             CancelPreparation();
-            if (feedback != null) feedback.gameObject.SetActive(false);
+            if (feedbackPanel != null) feedbackPanel.SetActive(false);
             feedbackAt = 0; FeedbackShownThisTrial = false;
             Status = "Ready for LLM"; Error = null; PreparedPath = null; RecordingId = null; VideoReviewed = false;
             PredictedId = 0; Confidence = null; ModelLabel = null; PredictionRecorded = false;
@@ -153,7 +162,7 @@ namespace MotionMind.Study
             if (extension != ".mkv" && extension != ".mp4") throw new IOException("Only MKV and MP4 recordings can be prepared.");
             string ffmpeg = extension == ".mkv" ? ResolveFfmpeg(FfmpegExecutable, Environment.GetEnvironmentVariable("PATH")) : null;
             if (extension == ".mkv" && ffmpeg == null)
-                throw new FileNotFoundException("FFmpeg is required for MKV. On Windows, install FFmpeg, add its bin folder to PATH, restart Unity, or select ffmpeg.exe in OBS connection and storage.");
+                throw new FileNotFoundException("FFmpeg is required for MKV. On Windows, install FFmpeg, add its bin folder to PATH, restart Unity, or select ffmpeg.exe in OBS Advanced Settings.");
             CancelPreparation();
             RecordingId = record.recordingId; PreparedPath = null; VideoReviewed = false;
             string folder = Path.Combine(owner.Log.directory, "UploadReady");
@@ -247,13 +256,13 @@ namespace MotionMind.Study
             if (!Eligible || Skipped || !PredictionRecorded || owner.Recording.BlocksTrial) throw new InvalidOperationException("Record a prediction after stopping OBS first.");
             feedback.text = PredictedId == 0 ? "AI could not confidently recognize your gesture." :
                 "AI recognized your gesture as:\n" + ActionNames[PredictedId - 1];
-            feedback.gameObject.SetActive(true); feedbackAt = owner.Now; FeedbackShownThisTrial = true; Status = "Feedback Displayed";
+            feedbackPanel.SetActive(true); feedbackAt = owner.Now; FeedbackShownThisTrial = true; Status = "Feedback Displayed";
             Event("feedback_shown", feedback.text + "; prediction_to_feedback_seconds=" + (owner.Now - predictionAt).ToString("F3"));
         }
         public void Hide()
         {
             if (!FeedbackVisible) return;
-            feedback.gameObject.SetActive(false); Event("feedback_hidden", "visible_seconds=" + (owner.Now - feedbackAt).ToString("F3"));
+            feedbackPanel.SetActive(false); Event("feedback_hidden", "visible_seconds=" + (owner.Now - feedbackAt).ToString("F3"));
         }
         public void Apply()
         {

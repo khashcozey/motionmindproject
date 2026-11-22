@@ -73,6 +73,11 @@ namespace MotionMind.Study
         }
     }
 
+    public sealed class ObsAuthenticationException : IOException
+    {
+        public ObsAuthenticationException() : base("Check the OBS WebSocket password in Advanced Settings.") { }
+    }
+
     public sealed class ObsV5Client : IDisposable
     {
         [Serializable] class Packet { public int op; public Data d; }
@@ -85,11 +90,24 @@ namespace MotionMind.Study
         }
         [Serializable] class Auth { public string challenge, salt; }
         [Serializable] class RequestStatus { public bool result; public string comment; }
-        [Serializable] public class Payload { public bool outputActive; public long outputDuration; public string outputPath, recordDirectory; }
+        [Serializable] public class SceneItem
+        {
+            public bool sceneItemEnabled;
+            public string inputKind;
+        }
+        [Serializable] class SceneRequest { public string sceneName; }
+        [Serializable] public class Payload
+        {
+            public bool outputActive;
+            public long outputDuration;
+            public string outputPath, recordDirectory, outputState, currentProgramSceneName;
+            public SceneItem[] sceneItems;
+        }
         ClientWebSocket socket;
-        public bool? LastRecordEventActive { get; private set; }
-        public string LastRecordEventPath { get; private set; }
-        public int RecordEventSequence { get; private set; }
+        public int StopSequence { get; private set; }
+        public int SceneSequence { get; private set; }
+        public Task<Payload> SceneItemsAsync(string sceneName) =>
+            RequestAsync("GetSceneItemList", JsonUtility.ToJson(new SceneRequest { sceneName = sceneName }));
         public bool Connected => socket != null && socket.State == WebSocketState.Open;
         public static string Authentication(string password, string salt, string challenge)
         {
@@ -111,28 +129,30 @@ namespace MotionMind.Study
                     throw new InvalidDataException("OBS WebSocket v5 Hello was not received.");
                 string auth = "";
                 if (hello.d.authentication != null) {
-                    if (string.IsNullOrEmpty(password)) throw new InvalidOperationException("OBS WebSocket password is required.");
+                    if (string.IsNullOrEmpty(password)) throw new ObsAuthenticationException();
                     auth = ",\"authentication\":\"" + Authentication(password, hello.d.authentication.salt, hello.d.authentication.challenge) + "\"";
                 }
-                await SendAsync("{\"op\":1,\"d\":{\"rpcVersion\":1" + auth + "}}", timeout.Token);
+                await SendAsync("{\"op\":1,\"d\":{\"rpcVersion\":1,\"eventSubscriptions\":68" + auth + "}}", timeout.Token);
                 var identified = JsonUtility.FromJson<Packet>(await ReadAsync(timeout.Token));
                 if (identified == null || identified.op != 2) throw new InvalidDataException("OBS identification failed; check the password.");
             }
         }
-        public async Task<Payload> RequestAsync(string type)
+        public async Task<Payload> RequestAsync(string type, string requestData = null)
         {
             if (!Connected) throw new IOException("OBS WebSocket disconnected.");
             string id = Guid.NewGuid().ToString("N");
             using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8))) {
-                await SendAsync("{\"op\":6,\"d\":{\"requestType\":\"" + type + "\",\"requestId\":\"" + id + "\"}}", timeout.Token);
+                await SendAsync("{\"op\":6,\"d\":{\"requestType\":\"" + type + "\",\"requestId\":\"" + id + "\"" +
+                    (requestData == null ? "" : ",\"requestData\":" + requestData) + "}}", timeout.Token);
                 while (true) {
                     var packet = JsonUtility.FromJson<Packet>(await ReadAsync(timeout.Token));
                     if (packet == null || packet.d == null) continue;
                     if (packet.op == 5 && packet.d.eventType == "RecordStateChanged") {
-                        LastRecordEventActive = packet.d.eventData != null && packet.d.eventData.outputActive;
-                        LastRecordEventPath = packet.d.eventData?.outputPath;
-                        RecordEventSequence++;
+                        string state = packet.d.eventData?.outputState;
+                        if (state == "OBS_WEBSOCKET_OUTPUT_STOPPING" || state == "OBS_WEBSOCKET_OUTPUT_STOPPED")
+                            StopSequence++;
                     }
+                    if (packet.op == 5 && packet.d.eventType == "CurrentProgramSceneChanged") SceneSequence++;
                     if (packet.op != 7 || packet.d.requestId != id) continue;
                     if (packet.d.requestStatus == null || !packet.d.requestStatus.result)
                         throw new InvalidOperationException("OBS " + type + " failed: " + packet.d.requestStatus?.comment);
@@ -152,7 +172,10 @@ namespace MotionMind.Study
                 WebSocketReceiveResult result;
                 do {
                     result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), token);
-                    if (result.MessageType == WebSocketMessageType.Close) throw new IOException("OBS closed the WebSocket.");
+                    if (result.MessageType == WebSocketMessageType.Close) {
+                        if ((int?)result.CloseStatus == 4009) throw new ObsAuthenticationException();
+                        throw new IOException("OBS closed the WebSocket.");
+                    }
                     if (result.MessageType != WebSocketMessageType.Text) throw new InvalidDataException("Unexpected OBS WebSocket frame.");
                     stream.Write(buffer, 0, result.Count);
                     if (stream.Length > 1_000_000) throw new InvalidDataException("OBS message exceeds size limit.");
@@ -160,7 +183,7 @@ namespace MotionMind.Study
                 return Encoding.UTF8.GetString(stream.ToArray());
             }
         }
-        public void Dispose() { socket?.Dispose(); socket = null; LastRecordEventActive = null; LastRecordEventPath = null; }
+        public void Dispose() { socket?.Dispose(); socket = null; }
     }
 
     public sealed class ObsGestureRecording : MonoBehaviour
@@ -172,7 +195,22 @@ namespace MotionMind.Study
         MemorabilityStudyController owner;
         GestureRecordingRecord current;
         double startedAt, lastDuration, lastCheck;
-        int observedRecordEvent;
+        int ownedStopSequence, checkedSceneSequence, testSceneSequence, failures;
+        double nextConnect;
+        bool connectionEnabled, authenticationFailed, checking, ownsRecording, externalRecording, testRecording;
+        [NonSerialized] string password;
+        public string ConnectionDetails { get; private set; }
+        public string SceneWarning { get; private set; }
+        public string LastTestFile { get; private set; }
+        public bool FootageVerified { get; private set; }
+        public bool CanVerifyFootage => client.Connected && LastTestFile != null && !Busy && !checking;
+        public void ConfirmFootage() { if (CanVerifyFootage) FootageVerified = true; }
+        public bool CanConnect => !Busy && !checking;
+        public bool ShowTestStatus { get; private set; }
+        public bool CanStartTest => current == null && client.Connected && !checking && !BlocksTrial;
+        public bool CanStopTest => testRecording && CanStopOutput;
+        public void StartTest() { if (CanStartTest) StartCoroutine(StartRoutine(true)); }
+        public void StopTest() { if (CanStopTest) StartCoroutine(StopRoutine(true)); }
         bool loggingFailed;
         bool repeatApproved;
         public sealed class AnalysisClipInput
@@ -184,9 +222,10 @@ namespace MotionMind.Study
         public AnalysisClipInput LastAnalysisClip => LastFinalized == null || LastSavedFile == null ? null :
             new AnalysisClipInput { recordingId = LastFinalized.recordingId, localPath = LastSavedFile,
                 validity = LastFinalized.validity, durationSeconds = LastFinalized.durationSeconds };
-        public string Endpoint = "ws://127.0.0.1:4455";
+        public const string DefaultEndpoint = "ws://127.0.0.1:4455";
+        public string Endpoint { get; private set; } = DefaultEndpoint;
         public string ConnectionStatus { get; private set; } = "Disconnected";
-        public string RecordingStatus { get; private set; } = "Idle";
+        public string RecordingStatus { get; private set; } = "Disconnected";
         public string Error { get; private set; }
         public string LastSavedFile { get; private set; }
         public string RecordingFolder => LastSavedFile == null ? (log == null ? null : Path.Combine(log.directory, "Recordings")) : Path.GetDirectoryName(LastSavedFile);
@@ -197,7 +236,7 @@ namespace MotionMind.Study
         public bool Active { get; private set; }
         public bool Uncertain { get; private set; }
         public bool NeedsResolution { get; private set; }
-        public bool BlocksTrial => Busy || Active || Uncertain || NeedsResolution || loggingFailed;
+        public bool BlocksTrial => Busy || Active || Uncertain || externalRecording || NeedsResolution || loggingFailed;
         public double Duration => Active ? Math.Max(0, Time.realtimeSinceStartupAsDouble - startedAt) : lastDuration;
         public int CurrentAttemptNumber => current?.attemptNumber ?? NextAttemptNumber;
         public int NextAttemptNumber {
@@ -208,9 +247,10 @@ namespace MotionMind.Study
         }
         public bool CanStart => protocol != null && owner != null && !owner.ResponseRecorded && !owner.AnimationPending && !loggingFailed &&
             protocol.configuration.recordGestures && protocol.CanRecordResponse &&
-            !protocol.Paused && client.Connected && !BlocksTrial &&
+            !protocol.Paused && client.Connected && FootageVerified && !checking && !BlocksTrial &&
             (LastFinalized == null || !SameTrial(LastFinalized) || repeatApproved);
-        public bool CanStop => !Busy && client.Connected && current != null && (Active || Uncertain);
+        bool CanStopOutput => !Busy && !checking && client.Connected && Active && ownsRecording;
+        public bool CanStop => current != null && CanStopOutput;
         public bool CanRetry => !Busy && !Active && !Uncertain && (current != null || SameTrial(LastFinalized));
         public bool CanFlagInvalid => !Busy && !Active && !Uncertain && (current != null || SameTrial(LastFinalized));
         string Key() => protocol.BlockIndex + "/" + protocol.Source + "/" + protocol.Phase + "/" + protocol.TrialIndex;
@@ -240,167 +280,341 @@ namespace MotionMind.Study
         }
         void Update()
         {
-            if (log == null || Busy) return;
-            if (client.RecordEventSequence != observedRecordEvent) {
-                observedRecordEvent = client.RecordEventSequence;
-                if (current != null) Write("record_state_changed");
-                if (Active && client.LastRecordEventActive == false) {
-                    Active = false; Uncertain = true;
-                    RecordingStatus = "OBS reported a stop; verifying saved file path";
-                }
+            if (!connectionEnabled || Busy || checking) return;
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (client.Connected) {
+                if (now - lastCheck > 3) StartCoroutine(CheckStatus());
+            } else if (!authenticationFailed && now >= nextConnect) {
+                StartCoroutine(ConnectRoutine());
             }
-            if (Active && !client.Connected) { Active = false; Uncertain = true; RecordingStatus = "Connection lost; recording state unknown"; Error = RecordingStatus; Write("connection_lost"); }
-            if (client.Connected && Time.realtimeSinceStartupAsDouble - lastCheck > 3) StartCoroutine(CheckStatus());
         }
-        public void Connect(string password) { if (!Busy && !client.Connected) StartCoroutine(ConnectRoutine(password)); }
-        IEnumerator ConnectRoutine(string password)
+
+        public void Connect(string endpoint, string savedPassword)
         {
-            Busy = true; Error = null; ConnectionStatus = "Connecting";
+            if (!CanConnect) return;
+            if (client.Connected && (Active || Uncertain)) LoseConnection("Connection restarted by the researcher.");
+            if (Endpoint != endpoint || password != savedPassword) {
+                FootageVerified = false;
+                LastTestFile = null;
+            }
+            Endpoint = endpoint;
+            password = savedPassword;
+            connectionEnabled = true;
+            authenticationFailed = false;
+            failures = 0;
+            StartCoroutine(ConnectRoutine());
+        }
+
+        static bool ObsRunning()
+        {
+            foreach (string name in new[] { "obs64", "obs32" }) {
+                var processes = System.Diagnostics.Process.GetProcessesByName(name);
+                foreach (var process in processes) process.Dispose();
+                if (processes.Length > 0) return true;
+            }
+            return false;
+        }
+
+        IEnumerator ConnectRoutine()
+        {
+            checking = true;
+            ConnectionStatus = "Connecting";
+            var processCheck = Task.Run(ObsRunning);
             var task = client.ConnectAsync(Endpoint, password);
-            while (!task.IsCompleted) yield return null;
-            string error = Failure(task);
-            if (error == null) {
+            while (!task.IsCompleted || !processCheck.IsCompleted) yield return null;
+            Task result = task;
+            if (Failure(task) == null) {
                 var status = client.RequestAsync("GetRecordStatus");
                 while (!status.IsCompleted) yield return null;
-                error = Failure(status);
-                if (error == null) {
+                result = status;
+                if (Failure(status) == null) {
                     ConnectionStatus = "Connected";
-                    Active = status.Result.outputActive && current != null;
-                    if (Active) startedAt = Time.realtimeSinceStartupAsDouble - status.Result.outputDuration / 1000.0;
-                    Uncertain = status.Result.outputActive && current == null;
-                    if (!status.Result.outputActive && current != null) {
-                        current.status = "stopped_without_path"; current.error = "Stopped during disconnection; find OBS output manually.";
-                        current.stoppedUtc = Utc(); Write("stopped_without_path"); Uncertain = false; NeedsResolution = true;
-                    }
-                    RecordingStatus = NeedsResolution ? "Stopped during disconnection; resolve attempt" :
-                        status.Result.outputActive ? (current == null ? "OBS recording outside study" : "Recording") : "Idle";
+                    ConnectionDetails = null;
+                    failures = 0;
+                    Reconcile(status.Result);
+                    yield return CheckScene();
                 }
             }
-            if (error != null) { client.Dispose(); ConnectionStatus = "Disconnected"; Error = error; if (current != null) Uncertain = true; }
-            Busy = false; lastCheck = Time.realtimeSinceStartupAsDouble;
+            string error = Failure(result);
+            if (error == null && !client.Connected) error = "OBS disconnected during scene inspection.";
+            if (error != null) {
+                authenticationFailed = result.Exception?.GetBaseException() is ObsAuthenticationException;
+                LoseConnection(error);
+                if (authenticationFailed) ConnectionStatus = "Authentication Failed";
+                else if (processCheck.Status == TaskStatus.RanToCompletion && !processCheck.Result)
+                    ConnectionStatus = "OBS Not Running";
+            }
+            checking = false;
+            lastCheck = Time.realtimeSinceStartupAsDouble;
         }
-        public void Disconnect()
+
+        void LoseConnection(string details)
         {
-            if (Busy || Active || Uncertain) return;
-            client.Dispose(); ConnectionStatus = "Disconnected";
+            client.Dispose();
+            ConnectionStatus = "Disconnected";
+            ConnectionDetails = details;
+            nextConnect = Time.realtimeSinceStartupAsDouble + Math.Min(30, 2 << Math.Min(failures++, 4));
+            if (Active || Uncertain) {
+                Active = ownsRecording = false;
+                Uncertain = true;
+                RecordingStatus = "Connection lost. Wait for OBS to reconnect before resolving this recording.";
+                if (current != null && current.status != "connection_lost") {
+                    current.status = "connection_lost";
+                    Write("connection_lost");
+                }
+            }
         }
+
+        void Reconcile(ObsV5Client.Payload status)
+        {
+            externalRecording = false;
+            if (ownsRecording && (!status.outputActive || ownedStopSequence != client.StopSequence)) {
+                Active = ownsRecording = false;
+                Uncertain = true;
+            }
+            if (ownsRecording) return;
+            externalRecording = status.outputActive;
+            if (Uncertain && status.outputActive) {
+                RecordingStatus = "OBS is recording, but ownership is uncertain. Check and stop it directly in OBS if appropriate.";
+            } else if (Uncertain) {
+                Uncertain = false;
+                testRecording = false;
+                RecordingStatus = "Recording Failed. Check the original OBS file.";
+                if (current != null && !NeedsResolution) {
+                    current.status = "stopped_without_path";
+                    current.error = "Recording continuity could not be verified. Check the original OBS output.";
+                    current.stoppedUtc = Utc();
+                    NeedsResolution = true;
+                    Write("stopped_without_path");
+                }
+            } else if (externalRecording) {
+                RecordingStatus = "OBS recording outside study";
+            } else if (RecordingStatus == "OBS recording outside study" || RecordingStatus == "Disconnected") {
+                RecordingStatus = "Ready to Record";
+            }
+        }
+
+        string programScene;
+        IEnumerator CheckScene()
+        {
+            int sequence = client.SceneSequence;
+            var scene = client.RequestAsync("GetCurrentProgramScene");
+            while (!scene.IsCompleted) yield return null;
+            if (Failure(scene) == null && !string.IsNullOrEmpty(scene.Result.currentProgramSceneName)) {
+                string name = scene.Result.currentProgramSceneName;
+                if (programScene != null && programScene != name) {
+                    FootageVerified = false;
+                    LastTestFile = null;
+                }
+                programScene = name;
+                var items = client.SceneItemsAsync(name);
+                while (!items.IsCompleted) yield return null;
+                if (Failure(items) == null && items.Result.sceneItems != null) {
+                    bool capture = Array.Exists(items.Result.sceneItems, item => item != null && item.sceneItemEnabled &&
+                        (item.inputKind == "dshow_input" || item.inputKind == "window_capture" ||
+                         item.inputKind == "monitor_capture" || item.inputKind == "game_capture"));
+                    SceneWarning = capture ? null : "No enabled capture source was detected in the OBS program scene. Check nested or custom sources in OBS.";
+                    checkedSceneSequence = sequence;
+                    yield break;
+                }
+            }
+            SceneWarning = "The OBS program scene could not be inspected. Check its video sources in OBS.";
+            checkedSceneSequence = sequence;
+        }
+
         public void StartRecording()
         {
             if (CanStart) StartCoroutine(StartRoutine());
         }
-        IEnumerator StartRoutine()
+        IEnumerator StartRoutine(bool test = false)
         {
-            Busy = true; Error = null; RecordingStatus = "Starting";
+            ShowTestStatus = test;
+            Busy = true; Error = null; RecordingStatus = "Starting Recording";
             var before = client.RequestAsync("GetRecordStatus");
             while (!before.IsCompleted) yield return null;
             string error = Failure(before);
-            if (error == null && before.Result.outputActive) error = "OBS is already recording outside this study.";
             if (error != null) {
-                Error = error; RecordingStatus = before.IsCompleted && !before.IsFaulted && !before.IsCanceled && before.Result.outputActive ?
-                    "OBS recording outside study" : "Start failed";
-                if (RecordingStatus == "OBS recording outside study") Uncertain = true;
-                Busy = false; yield break;
+                Error = error;
+                RecordingStatus = "Recording Failed";
+                LoseConnection(error);
+                Busy = false;
+                yield break;
             }
-            string key = Key(); int number = NextAttemptNumber; attempts[key] = number;
-            repeatApproved = false;
-            current = new GestureRecordingRecord {
-                recordingId = Guid.NewGuid().ToString("N"), attemptId = Guid.NewGuid().ToString("N"),
-                participantId = protocol.configuration.participantId, sessionId = log.sessionId,
-                runId = protocol.configuration.runId, condition = protocol.configuration.condition,
-                source = protocol.Source.ToString(), phase = protocol.Phase.ToString(), block = protocol.BlockIndex + 1,
-                trial = protocol.TrialIndex + 1, referentId = protocol.ReferentId, attemptNumber = number,
-                startRequestedUtc = Utc(), status = "start_requested"
-            };
-            Write("start_requested");
-            if (loggingFailed) { current = null; Busy = false; yield break; }
+            if (before.Result.outputActive) {
+                Reconcile(before.Result);
+                Busy = false;
+                yield break;
+            }
+            if (checkedSceneSequence != client.SceneSequence) {
+                FootageVerified = false;
+                LastTestFile = null;
+                yield return CheckScene();
+                if (!test) {
+                    RecordingStatus = "OBS scene changed. Verify a new test recording.";
+                    Busy = false;
+                    yield break;
+                }
+            }
+            int stopSequence = client.StopSequence;
+            if (!test) {
+                string key = Key(); int number = NextAttemptNumber; attempts[key] = number;
+                repeatApproved = false;
+                current = new GestureRecordingRecord {
+                    recordingId = Guid.NewGuid().ToString("N"), attemptId = Guid.NewGuid().ToString("N"),
+                    participantId = protocol.configuration.participantId, sessionId = log.sessionId,
+                    runId = protocol.configuration.runId, condition = protocol.configuration.condition,
+                    source = protocol.Source.ToString(), phase = protocol.Phase.ToString(), block = protocol.BlockIndex + 1,
+                    trial = protocol.TrialIndex + 1, referentId = protocol.ReferentId, attemptNumber = number,
+                    startRequestedUtc = Utc(), status = "start_requested"
+                };
+                Write("start_requested");
+                if (loggingFailed) { current = null; Busy = false; yield break; }
+            } else {
+                LastTestFile = null;
+                FootageVerified = false;
+            }
+            testSceneSequence = client.SceneSequence;
             var start = client.RequestAsync("StartRecord");
             while (!start.IsCompleted) yield return null;
             error = Failure(start);
             if (error == null) {
-                var status = client.RequestAsync("GetRecordStatus");
-                while (!status.IsCompleted) yield return null;
-                error = Failure(status);
-                if (error == null && !status.Result.outputActive) error = "OBS did not confirm recording started.";
+                // OBS can acknowledge StartRecord before the output becomes active.
+                double deadline = Time.realtimeSinceStartupAsDouble + 5;
+                while (true) {
+                    var status = client.RequestAsync("GetRecordStatus");
+                    while (!status.IsCompleted) yield return null;
+                    error = Failure(status);
+                    if (error != null) break;
+                    if (client.StopSequence != stopSequence) {
+                        error = "OBS reported a stop before recording startup was confirmed.";
+                        break;
+                    }
+                    if (status.Result.outputActive) break;
+                    if (Time.realtimeSinceStartupAsDouble >= deadline) {
+                        error = "OBS did not confirm recording startup in time.";
+                        break;
+                    }
+                    yield return new WaitForSecondsRealtime(0.2f);
+                }
             }
             if (error == null) {
-                Active = true; startedAt = Time.realtimeSinceStartupAsDouble;
-                current.startedUtc = Utc(); current.status = "recording"; RecordingStatus = "Recording"; Write("started");
+                Active = ownsRecording = true;
+                ownedStopSequence = stopSequence;
+                testRecording = test;
+                startedAt = Time.realtimeSinceStartupAsDouble;
+                RecordingStatus = "Recording in Progress";
+                if (current != null) { current.startedUtc = Utc(); current.status = "recording"; Write("started"); }
             } else {
-                Error = error; Uncertain = true; RecordingStatus = "Start unconfirmed";
-                current.status = "start_unconfirmed"; current.error = error; Write("start_failed");
+                Error = error; Uncertain = true; RecordingStatus = "Recording Failed. Start could not be confirmed.";
+                if (current != null) { current.status = "start_unconfirmed"; current.error = error; Write("start_failed"); }
+                LoseConnection(error);
             }
             Busy = false; lastCheck = Time.realtimeSinceStartupAsDouble;
         }
         public void StopAndSave() { if (CanStop) StartCoroutine(StopRoutine()); }
-        IEnumerator StopRoutine()
+        IEnumerator StopRoutine(bool test = false)
         {
-            Busy = true; Error = null; RecordingStatus = "Saving";
-            current.stopRequestedUtc = Utc(); current.status = "stop_requested"; Write("stop_requested");
+            Busy = true; Error = null;
+            var before = client.RequestAsync("GetRecordStatus");
+            while (!before.IsCompleted) yield return null;
+            string error = Failure(before);
+            if (error != null) LoseConnection(error);
+            else Reconcile(before.Result);
+            if (!ownsRecording) { Busy = false; yield break; }
+
+            RecordingStatus = "Saving Recording";
+            if (current != null) {
+                current.stopRequestedUtc = Utc(); current.status = "stop_requested"; Write("stop_requested");
+            }
             var stop = client.RequestAsync("StopRecord");
             while (!stop.IsCompleted) yield return null;
-            string error = Failure(stop);
+            error = Failure(stop);
             string original = error == null ? stop.Result.outputPath : null;
-            if (error == null) {
-                var status = client.RequestAsync("GetRecordStatus");
-                while (!status.IsCompleted) yield return null;
-                error = Failure(status);
-                if (error == null && status.Result.outputActive) error = "OBS still reports recording active.";
+            if (error != null) {
+                Error = error;
+                LoseConnection(error);
+                Busy = false;
+                yield break;
             }
-            if (error == null) {
-                Active = Uncertain = false; current.stoppedUtc = Utc();
-                current.originalObsPath = original; current.durationSeconds = Math.Max(0, Time.realtimeSinceStartupAsDouble - startedAt);
-                lastDuration = current.durationSeconds;
-                if (string.IsNullOrEmpty(original)) error = "OBS did not return an output path.";
+
+            Active = Uncertain = ownsRecording = testRecording = false;
+            lastDuration = Math.Max(0, Time.realtimeSinceStartupAsDouble - startedAt);
+            if (current != null) {
+                current.stoppedUtc = Utc();
+                current.originalObsPath = original;
+                current.durationSeconds = lastDuration;
             }
+            string destination = null;
+            try {
+                if (string.IsNullOrEmpty(original)) throw new IOException("OBS did not return an output path.");
+                if (!test) destination = ResearchStorage.Destination(log.directory, current, original);
+            } catch (Exception exception) { error = exception.Message; }
             if (error == null) {
-                // OBS may take a moment to expose the finalized file after StopRecord returns.
-                double deadline = Time.realtimeSinceStartupAsDouble + 5;
-                while ((!File.Exists(original) || new FileInfo(original).Length == 0) && Time.realtimeSinceStartupAsDouble < deadline) yield return null;
-                if (!File.Exists(original) || new FileInfo(original).Length == 0) error = "OBS file missing or empty: " + original;
-            }
-            if (error == null) {
-                string destination = null;
-                try { destination = ResearchStorage.Destination(log.directory, current, original); }
-                catch (Exception exception) { error = exception.Message; }
-                if (error == null) {
-                    var copy = Task.Run(() => ResearchStorage.CopyVerified(original, destination));
-                    while (!copy.IsCompleted) yield return null;
-                    error = Failure(copy);
-                    if (error == null) {
-                        current.fileSize = new FileInfo(copy.Result).Length;
-                        current.relativePath = Path.Combine("Recordings", current.source, current.phase, Path.GetFileName(copy.Result));
-                        current.status = "saved"; LastSavedFile = copy.Result; LastFinalized = current; savedAttempts.Add(current);
-                        Write("saved");
-                        if (loggingFailed) { RecordingStatus = "File saved; metadata write failed"; NeedsResolution = true; }
-                        else { RecordingStatus = "Saved"; current = null; }
+                var save = Task.Run(() => VerifyOutput(original, destination));
+                while (!save.IsCompleted) yield return null;
+                error = Failure(save);
+                if (error == null && test) {
+                    if (testSceneSequence == client.SceneSequence) {
+                        LastTestFile = original;
+                        RecordingStatus = "Test recording saved";
+                    } else {
+                        RecordingStatus = "OBS changed scenes during the test. Record a new sample.";
+                    }
+                } else if (error == null) {
+                    current.fileSize = save.Result;
+                    current.relativePath = Path.Combine("Recordings", current.source, current.phase, Path.GetFileName(destination));
+                    current.status = "saved";
+                    Write("saved");
+                    if (loggingFailed) { RecordingStatus = "Recording Failed. File copied, but metadata write failed."; NeedsResolution = true; }
+                    else {
+                        LastSavedFile = destination;
+                        LastFinalized = current;
+                        savedAttempts.Add(current);
+                        RecordingStatus = "Recording Saved";
+                        current = null;
                     }
                 }
             }
             if (error != null) {
-                Error = error; current.status = Active || Uncertain ? "stop_unconfirmed" : "save_failed";
-                current.error = error; RecordingStatus = current.status; Write("failed");
-                if (!Active && !Uncertain) NeedsResolution = true;
+                Error = error;
+                RecordingStatus = "Recording Failed";
+                if (current != null) {
+                    current.status = "save_failed"; current.error = error; Write("failed");
+                    NeedsResolution = true;
+                }
             }
             Busy = false; lastCheck = Time.realtimeSinceStartupAsDouble;
         }
+
+        static long VerifyOutput(string original, string destination)
+        {
+            var source = new FileInfo(original);
+            for (int i = 0; i < 50; i++) {
+                source.Refresh();
+                if (source.Exists && source.Length > 0)
+                    return destination == null ? source.Length : new FileInfo(ResearchStorage.CopyVerified(original, destination)).Length;
+                Thread.Sleep(100);
+            }
+            throw new IOException("OBS file missing or empty: " + original);
+        }
+
         IEnumerator CheckStatus()
         {
-            Busy = true;
+            checking = true;
             var status = client.RequestAsync("GetRecordStatus");
             while (!status.IsCompleted) yield return null;
             string error = Failure(status);
-            if (error != null) {
-                client.Dispose(); ConnectionStatus = "Disconnected"; Error = error;
-                if (current != null) { Active = false; Uncertain = true; current.status = "connection_lost"; Write("connection_lost"); }
-            } else if (current != null && !status.Result.outputActive && (Active || Uncertain)) {
-                Active = Uncertain = false; current.status = "stopped_without_path";
-                current.stoppedUtc = Utc(); NeedsResolution = true;
-                current.error = "OBS stopped externally; recover original output manually.";
-                RecordingStatus = current.status; Write("unexpected_stop");
-            } else if (current == null && status.Result.outputActive) {
-                Uncertain = true; RecordingStatus = "OBS recording outside study";
-            } else if (current == null) Uncertain = false;
-            Busy = false; lastCheck = Time.realtimeSinceStartupAsDouble;
+            if (error != null) LoseConnection(error);
+            else {
+                Reconcile(status.Result);
+                if (checkedSceneSequence != client.SceneSequence) {
+                    FootageVerified = false;
+                    LastTestFile = null;
+                    yield return CheckScene();
+                }
+            }
+            checking = false;
+            lastCheck = Time.realtimeSinceStartupAsDouble;
         }
         public void RecordAnotherAttempt()
         {
@@ -422,7 +636,7 @@ namespace MotionMind.Study
         }
         public IEnumerator StopForAbort(Action done)
         {
-            while (Busy) yield return null;
+            while (Busy || checking) yield return null;
             if (CanStop) {
                 StopAndSave();
                 while (Busy) yield return null;
