@@ -277,7 +277,7 @@ namespace MotionMind.Editor
         void DrawObsTest(ObsGestureRecording recording)
         {
             if (recording.FootageVerified && !showRecordingSettings) return;
-            EditorGUILayout.HelpBox("Before recording gestures, make a short test and check that it shows the intended Meta Quest 3 hand footage.", MessageType.Info);
+            EditorGUILayout.HelpBox("Start and stop a test recording here, preview the saved clip, then confirm it shows the Quest hand footage. This enables trial recording.", MessageType.Info);
             if (recording.ShowTestStatus) EditorGUILayout.LabelField(recording.RecordingStatus);
             EditorGUILayout.BeginHorizontal();
             using (new EditorGUI.DisabledScope(!recording.CanStartTest))
@@ -305,9 +305,16 @@ namespace MotionMind.Editor
             var recording = study.Recording;
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             EditorGUILayout.LabelField("Record gesture", EditorStyles.boldLabel);
+            if (study.Protocol.configuration.recordGestures)
+                using (new EditorGUI.DisabledScope(recording.Active || recording.Busy))
+                    study.AutomaticGestureRecording = EditorGUILayout.ToggleLeft("Record automatically when hands move", study.AutomaticGestureRecording);
             string status = recording.RecordingStatus;
-            if (recording.CanStart) status = "Ready to Record";
-            else if (status == "Ready to Record" && !recording.FootageVerified) status = "Verify test footage to record";
+            if (!recording.BlocksTrial && study.Protocol.configuration.recordGestures && !study.ResponseRecorded &&
+                !recording.FootageVerified && recording.ConnectionStatus == "Connected")
+                status = "Complete the OBS footage check above";
+            else if (recording.CanStart && study.AutomaticGestureRecording && recording.AwaitingAutomaticAttempt)
+                status = study.GestureHandsTracked ? "Armed. Waiting for hand movement." : "Armed. Waiting for Quest hand tracking.";
+            else if (recording.CanStart && status != "Recording Failed") status = "Ready to Record";
             EditorGUILayout.LabelField("Recording", status);
             EditorGUILayout.LabelField("Duration", TimeSpan.FromSeconds(recording.Duration).ToString(@"hh\:mm\:ss"));
             EditorGUILayout.LabelField("Current attempt", recording.CurrentAttemptNumber.ToString());
@@ -500,8 +507,14 @@ namespace MotionMind.Editor
             var protocol = study.Protocol;
             string next;
             if (protocol.Paused) next = "Resume the session.";
-            else if (study.Recording.Active || study.Recording.Busy) next = "Stop and save the OBS recording.";
+            else if (study.Recording.Active || study.Recording.Busy) next = "Watch the OBS recording status above.";
             else if (study.Recording.BlocksTrial) next = "Resolve the OBS recording state.";
+            else if (protocol.CanRecordResponse && protocol.configuration.recordGestures && !study.CanChooseObjectResponse &&
+                !study.Recording.FootageVerified) next = "Finish the OBS footage check before the participant gestures.";
+            else if (study.AutomaticGestureRecording && study.Recording.AwaitingAutomaticAttempt)
+                next = study.Recording.ConnectionStatus != "Connected" ? "Wait for Unity to connect to OBS." :
+                    study.GestureHandsTracked ? "Have the participant perform the gesture. OBS saves after the hands settle." :
+                    "Wait for Quest hand tracking or use the manual recording controls.";
             else if (protocol.Phase == StudyPhase.Recall && protocol.configuration.recordGestures &&
                 study.Recording.CurrentTrialSavedAttempts.Count == 0 && study.Evaluation == null)
                 next = "Record and save the gesture, then score human recall.";

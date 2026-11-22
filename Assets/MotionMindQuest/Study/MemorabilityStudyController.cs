@@ -21,6 +21,8 @@ namespace MotionMind.Study
         public string Error { get; private set; }
         public bool ResponseRecorded { get; private set; }
         public ObsGestureRecording Recording { get; private set; }
+        public bool AutomaticGestureRecording { get; set; } = true;
+        public bool GestureHandsTracked { get; private set; }
         public ManualLlmAssistance ManualLlm { get; private set; }
         public GestureEvaluation? Evaluation { get; private set; }
         public bool GestureCreated { get; private set; }
@@ -76,6 +78,11 @@ namespace MotionMind.Study
         VideoPlayer video;
         RenderTexture videoTexture;
         bool preparingVideo, fatalLoggingError, ending, drawingAlarmPlayed;
+        bool aborting, automaticRecordingStarted;
+        double lastGestureMotion = double.NegativeInfinity;
+        const double GestureQuietSeconds = 1.25;
+        const double GestureStartWindowSeconds = 0.35;
+        TrackedGestureHand[] gestureHands;
         double animationStartedAt;
         double animationMinimumSeconds;
         bool cubeActionSeen, sphereActionSeen;
@@ -159,6 +166,94 @@ namespace MotionMind.Study
                 });
             }
             if (StudyControlInput.Pressed(KeyCode.UpArrow)) Next();
+        }
+
+        void LateUpdate()
+        {
+            if (automaticRecordingStarted && !Recording.Active && !Recording.Busy)
+                automaticRecordingStarted = false;
+
+            bool canWatch = AutomaticGestureRecording && !aborting && !fatalLoggingError &&
+                Protocol != null && Protocol.configuration.recordGestures && Protocol.CanRecordResponse &&
+                !ResponseRecorded && !AnimationPending && HeadTracked &&
+                Recording.FootageVerified && (automaticRecordingStarted || Recording.AwaitingAutomaticAttempt);
+            if (!canWatch) {
+                ResetGestureMotion();
+                if (automaticRecordingStarted) Recording.StopAndSave();
+                return;
+            }
+
+            if (gestureHands == null)
+                gestureHands = FindObjectsByType<OVRHand>(FindObjectsInactive.Include, FindObjectsSortMode.None)
+                    .Select(hand => new TrackedGestureHand(hand)).ToArray();
+
+            double now = Now;
+            GestureHandsTracked = false;
+            foreach (var hand in gestureHands) {
+                if (hand.Sample(automaticRecordingStarted ? 0.015f : 0.025f)) lastGestureMotion = now;
+                GestureHandsTracked |= hand.Tracked;
+            }
+
+            if (automaticRecordingStarted) {
+                if (now - lastGestureMotion >= GestureQuietSeconds && Recording.Duration >= 0.5)
+                    Recording.StopAndSave();
+            } else if (GestureHandsTracked && now - lastGestureMotion <= GestureStartWindowSeconds && Recording.CanStart) {
+                automaticRecordingStarted = true;
+                Recording.StartRecording();
+            }
+        }
+
+        void ResetGestureMotion()
+        {
+            GestureHandsTracked = false;
+            lastGestureMotion = double.NegativeInfinity;
+            if (gestureHands == null) return;
+            foreach (var hand in gestureHands) hand.Reset();
+        }
+
+        sealed class TrackedGestureHand
+        {
+            readonly OVRHand hand;
+            readonly OVRSkeleton skeleton;
+            Vector3[] reference;
+            public bool Tracked { get; private set; }
+
+            public TrackedGestureHand(OVRHand hand)
+            {
+                this.hand = hand;
+                skeleton = hand.GetComponent<OVRSkeleton>();
+            }
+
+            public void Reset() { Tracked = false; }
+
+            public bool Sample(float distance)
+            {
+                if (hand == null || !hand.isActiveAndEnabled || !hand.IsDataValid || !hand.IsDataHighConfidence ||
+                    hand.IsSystemGestureInProgress || skeleton == null || !skeleton.IsDataValid ||
+                    skeleton.Bones == null || skeleton.Bones.Count == 0) {
+                    Reset();
+                    return false;
+                }
+
+                var bones = skeleton.Bones;
+                if (reference == null || reference.Length != bones.Count) {
+                    reference = new Vector3[bones.Count];
+                    Reset();
+                }
+                bool moved = false;
+                if (Tracked) {
+                    float threshold = distance * distance;
+                    for (int i = 0; i < bones.Count; i++) {
+                        if ((bones[i].Transform.position - reference[i]).sqrMagnitude < threshold) continue;
+                        moved = true;
+                        break;
+                    }
+                }
+                if (!Tracked || moved)
+                    for (int i = 0; i < bones.Count; i++) reference[i] = bones[i].Transform.position;
+                Tracked = true;
+                return moved;
+            }
         }
 
         public void Begin(StudyConfiguration configuration)
@@ -343,6 +438,8 @@ namespace MotionMind.Study
                 if (!CanManualRespond || Protocol.Phase != StudyPhase.Training || Protocol.Source != GestureSource.UD || !GestureCreated)
                     throw new InvalidOperationException("Create a UD gesture before redefining it.");
                 GestureCreated = false;
+                if (AutomaticGestureRecording && Protocol.configuration.recordGestures) Recording.RecordAnotherAttempt();
+                ResetGestureMotion();
                 Log.Append("gesture_redefined", Protocol, Now);
                 Log.AppendWoZ("gesture_redefined", Protocol, Now, null, 0, "redefinition_pending");
             });
@@ -632,6 +729,8 @@ namespace MotionMind.Study
 
         public void Abort()
         {
+            if (aborting) return;
+            aborting = true;
             if (Recording.BlocksTrial) { StartCoroutine(Recording.StopForAbort(CompleteAbort)); return; }
             CompleteAbort();
         }
@@ -651,6 +750,7 @@ namespace MotionMind.Study
 
         void EnterState()
         {
+            ResetGestureMotion();
             ManualLlm.ResetTrial();
             CancelAi();
             ResponseRecorded = false;

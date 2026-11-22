@@ -245,10 +245,11 @@ namespace MotionMind.Study
                 attempts.TryGetValue(Key(), out int count); return count + 1;
             }
         }
-        public bool CanStart => protocol != null && owner != null && !owner.ResponseRecorded && !owner.AnimationPending && !loggingFailed &&
-            protocol.configuration.recordGestures && protocol.CanRecordResponse &&
-            !protocol.Paused && client.Connected && FootageVerified && !checking && !BlocksTrial &&
+        bool AwaitingAttempt => protocol != null && owner != null && !owner.ResponseRecorded && !owner.AnimationPending &&
+            protocol.configuration.recordGestures && protocol.CanRecordResponse && !BlocksTrial &&
             (LastFinalized == null || !SameTrial(LastFinalized) || repeatApproved);
+        public bool AwaitingAutomaticAttempt => AwaitingAttempt && (!owner.CanChooseObjectResponse || repeatApproved);
+        public bool CanStart => AwaitingAttempt && client.Connected && FootageVerified && !checking;
         bool CanStopOutput => !Busy && !checking && client.Connected && Active && ownsRecording;
         public bool CanStop => current != null && CanStopOutput;
         public bool CanRetry => !Busy && !Active && !Uncertain && (current != null || SameTrial(LastFinalized));
@@ -632,6 +633,7 @@ namespace MotionMind.Study
             catch (Exception error) { loggingFailed = true; Error = "Recording invalidation could not be saved: " + error.Message; return; }
             if (target == current) current = null;
             NeedsResolution = false;
+            repeatApproved = true;
             RecordingStatus = "Invalid recording flagged";
         }
         public IEnumerator StopForAbort(Action done)
