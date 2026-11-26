@@ -20,12 +20,37 @@ namespace MotionMind.Editor
             assertions = 0;
             CheckProtocol();
             CheckRecordsAndMaterials();
+            CheckBundledTutorials();
             CheckRecordingStorage();
             CheckManualVideoPreparation();
             CheckScene();
             CheckMotionClips();
             CheckAssistanceGuards();
             Debug.Log("MOTIONMIND_MEMORABILITY_CHECKS_OK: " + assertions + " assertions across three- and six-block schedules.");
+        }
+
+        static void CheckBundledTutorials()
+        {
+            var materials = GestureMaterials.Load(GestureMaterials.BundledManifestPath);
+            materials.ValidateMeasuredSession();
+            // The supplied filename numbers use a different order from the Unity referent IDs.
+            string[] actionsByReferent = {
+                "move_right", "move_left", "move_up", "move_down", "move_towards", "move_away",
+                "roll_clockwise", "roll_counterclockwise", "yaw_left", "yaw_right", "pitch_up", "pitch_down",
+                "enlarge", "shrink", "create", "destroy", "select", "select_both", "destroy_both",
+                "create_both", "enlarge_both", "shrink_both"
+            };
+            Check(materials.tutorials.Length == 2 * StudyReferents.Prompts.Length, "Each ED and XD cue needs one bundled video.");
+            foreach (var source in new[] { GestureSource.ED, GestureSource.XD }) {
+                for (int id = 1; id <= StudyReferents.Prompts.Length; id++) {
+                    var tutorial = materials.Find(source, id);
+                    string path = materials.VideoPath(tutorial);
+                    string filename = Path.GetFileNameWithoutExtension(path);
+                    string action = filename.Substring(filename.IndexOf('_') + 1);
+                    Check(action == actionsByReferent[id - 1] + source && new FileInfo(path).Length > 0,
+                        "Check the bundled video for " + source + " " + StudyReferents.DisplayPrompt(id));
+                }
+            }
         }
 
         static void CheckRecordingStorage()
@@ -221,6 +246,7 @@ namespace MotionMind.Editor
                     "Groups 1–3 must start with regular blocks and groups 4–6 with matching LLM blocks.");
                 double now = 0;
                 int trials = 0;
+                int tutorials = 0;
                 foreach (var block in protocol.blocks) {
                     Check(protocol.BlockLabel == block.Label && protocol.RecordingCondition == (block.forLlm ? "llm" : "baseline"),
                         "The active block must identify recordings for manual LLM review.");
@@ -229,11 +255,19 @@ namespace MotionMind.Editor
                     for (int index = 0; index < 22; index++) {
                         Check(protocol.Phase == StudyPhase.Training && protocol.ReferentId == block.learningOrder[index], "Training must use the scheduled referent.");
                         if (block.source != GestureSource.UD) {
-                            Reject(() => protocol.CompleteResponse(now), "ED/XD training must wait for its tutorial.");
+                            Check(protocol.IsTutorialTraining && !protocol.CanRecordResponse, "ED/XD training is a video viewing.");
+                            Reject(() => protocol.AdvanceBoundary(now), "Reinforcement must wait for the full tutorial.");
                             protocol.ConfirmTutorial();
+                            Reject(() => protocol.CompleteResponse(now), "Watching a tutorial must not count as a gesture.");
+                            protocol.SetPaused(true);
+                            Reject(() => protocol.AdvanceBoundary(now), "Pause must block advancement after playback.");
+                            protocol.SetPaused(false);
+                            protocol.AdvanceBoundary(now += 1); tutorials++;
+                        } else {
+                            Reject(protocol.ConfirmTutorial, "UD training must use the participant's own gesture.");
+                            protocol.CompleteResponse(now += 1); trials++;
                         }
-                        protocol.CompleteResponse(now += 1); trials++;
-                        Check(protocol.Phase == StudyPhase.Reinforcement && protocol.ReferentId == block.learningOrder[index], "Reinforcement must immediately repeat the SAME referent.");
+                        Check(protocol.CanRecordResponse && protocol.Phase == StudyPhase.Reinforcement && protocol.ReferentId == block.learningOrder[index], "Reinforcement must accept a gesture for the same referent.");
                         protocol.CompleteResponse(now += 1); trials++;
                     }
                     Check(protocol.Phase == StudyPhase.Drawing && !protocol.HasTrial, "All training/reinforcement pairs must precede drawing.");
@@ -254,8 +288,8 @@ namespace MotionMind.Editor
                     }
                     if (protocol.Phase == StudyPhase.BetweenBlocks) protocol.AdvanceBoundary(now);
                 }
-                int expectedResponses = includeLlm ? 396 : 198;
-                Check(trials == expectedResponses && protocol.Responses == expectedResponses &&
+                int expectedResponses = includeLlm ? 308 : 154;
+                Check(tutorials == (includeLlm ? 88 : 44) && trials == expectedResponses && protocol.Responses == expectedResponses &&
                     protocol.TotalResponses == expectedResponses && protocol.Phase == StudyPhase.Completed,
                     "The session must finish only after all scheduled blocks.");
                 Reject(() => protocol.CompleteResponse(now), "Completed sessions must reject more responses.");

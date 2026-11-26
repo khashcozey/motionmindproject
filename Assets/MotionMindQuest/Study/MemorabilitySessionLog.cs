@@ -31,6 +31,7 @@ namespace MotionMind.Study
     [Serializable]
     public class GestureMaterials
     {
+        public static string BundledManifestPath => Path.GetFullPath(Path.Combine(Application.dataPath, "..", "StudyMaterials.json"));
         public string provenance;
         public GestureTutorial[] tutorials = Array.Empty<GestureTutorial>();
         [NonSerialized] public string root;
@@ -110,7 +111,7 @@ namespace MotionMind.Study
                 materialsSha256 = materials?.sha256 ?? "", materialsProvenance = materials?.provenance ?? "Missing; pilot placeholders only",
                 orderMethod = "Seeded Fisher-Yates; independently shuffled learning and recall orders per block",
                 participantRecordingsRelativePath = participantRecordingDirectory == null ? "" : Path.GetRelativePath(directory, participantRecordingDirectory),
-                tutorialPresentation = "In-headset video panel; verify presentation location against original study materials",
+                tutorialPresentation = "ED/XD training presents the assigned video in the headset. The first gesture response is during reinforcement. UD training uses participant-created gestures.",
                 configuration = protocol.configuration, blocks = protocol.blocks,
                 deviations = new[] { "Quest 3 video passthrough replaces HoloLens 2 optical see-through",
                     "Within-block randomization and tutorial presentation require confirmation with the authors",
