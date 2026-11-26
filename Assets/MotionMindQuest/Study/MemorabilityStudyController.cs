@@ -154,7 +154,7 @@ namespace MotionMind.Study
                 Act(() => {
                     CancelAi();
                     Protocol.SetPaused(true);
-                    video.Pause();
+                    if (video.isPlaying) video.Pause();
                     Log.Append("tracking_lost_session_paused", Protocol, Now);
                     RefreshLabels();
                 });
@@ -779,7 +779,10 @@ namespace MotionMind.Study
                 RequireSession();
                 if (Protocol.Paused && !HeadTracked) throw new InvalidOperationException("Restore headset tracking before resuming a trial.");
                 Protocol.SetPaused(!Protocol.Paused);
-                if (Protocol.Paused) { CancelAi(); video.Pause(); }
+                if (Protocol.Paused) {
+                    CancelAi();
+                    if (video.isPlaying) video.Pause();
+                }
                 else if (tutorialSurface.gameObject.activeSelf && !Protocol.TutorialShown && !preparingVideo) video.Play();
                 Log.Append(Protocol.Paused ? "paused" : "resumed", Protocol, Now);
                 RefreshLabels();

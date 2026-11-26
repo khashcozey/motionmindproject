@@ -42,7 +42,7 @@ namespace MotionMind.Editor
         void OnEnable()
         {
             if (string.IsNullOrEmpty(configuration.materialsManifest))
-                configuration.materialsManifest = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "StudyMaterials.json"));
+                configuration.materialsManifest = GestureMaterials.BundledManifestPath;
             ffmpegPath = EditorPrefs.GetString("MotionMind.FfmpegExecutable", "");
             researchRoot = EditorPrefs.GetString("MotionMind.ResearchDataDirectory", "");
             recordingStartKey = (KeyCode)EditorPrefs.GetInt("MotionMind.ObsStartKey", (int)KeyCode.F11);

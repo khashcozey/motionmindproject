@@ -1,0 +1,269 @@
+{
+  "provenance": "The researcher supplied the ED-elicitation-defined-gesture-videos and XD-expert-defined-gesture-videos collections. Action names in the supplied filenames identify the study commands. The descriptions label each demonstration with its study cue. The videos show the gestures themselves.",
+  "tutorials": [
+    {
+      "source": "ED",
+      "referentId": 1,
+      "description": "Elicitation-defined gesture demonstrated for the cue \"Move yellow cube to the right side of purple capsule\".",
+      "video": "StudyMaterials/ED/16_move_rightED.mp4"
+    },
+    {
+      "source": "ED",
+      "referentId": 2,
+      "description": "Elicitation-defined gesture demonstrated for the cue \"Move yellow cube to the left side of blue cylinder\".",
+      "video": "StudyMaterials/ED/15_move_leftED.mp4"
+    },
+    {
+      "source": "ED",
+      "referentId": 3,
+      "description": "Elicitation-defined gesture demonstrated for the cue \"Move yellow cube up\".",
+      "video": "StudyMaterials/ED/13_move_upED.mp4"
+    },
+    {
+      "source": "ED",
+      "referentId": 4,
+      "description": "Elicitation-defined gesture demonstrated for the cue \"Move yellow cube down\".",
+      "video": "StudyMaterials/ED/14_move_downED.mp4"
+    },
+    {
+      "source": "ED",
+      "referentId": 5,
+      "description": "Elicitation-defined gesture demonstrated for the cue \"Move yellow cube towards yourself\".",
+      "video": "StudyMaterials/ED/11_move_towardsED.mp4"
+    },
+    {
+      "source": "ED",
+      "referentId": 6,
+      "description": "Elicitation-defined gesture demonstrated for the cue \"Move yellow cube away from yourself\".",
+      "video": "StudyMaterials/ED/12_move_awayED.mp4"
+    },
+    {
+      "source": "ED",
+      "referentId": 7,
+      "description": "Elicitation-defined gesture demonstrated for the cue \"Roll yellow cube clockwise\".",
+      "video": "StudyMaterials/ED/21_roll_clockwiseED.mp4"
+    },
+    {
+      "source": "ED",
+      "referentId": 8,
+      "description": "Elicitation-defined gesture demonstrated for the cue \"Roll yellow cube counter clockwise\".",
+      "video": "StudyMaterials/ED/22_roll_counterclockwiseED.mp4"
+    },
+    {
+      "source": "ED",
+      "referentId": 9,
+      "description": "Elicitation-defined gesture demonstrated for the cue \"Yaw yellow cube to left\".",
+      "video": "StudyMaterials/ED/17_yaw_leftED.mp4"
+    },
+    {
+      "source": "ED",
+      "referentId": 10,
+      "description": "Elicitation-defined gesture demonstrated for the cue \"Yaw yellow cube to right\".",
+      "video": "StudyMaterials/ED/18_yaw_rightED.mp4"
+    },
+    {
+      "source": "ED",
+      "referentId": 11,
+      "description": "Elicitation-defined gesture demonstrated for the cue \"Pitch yellow cube up\".",
+      "video": "StudyMaterials/ED/19_pitch_upED.mp4"
+    },
+    {
+      "source": "ED",
+      "referentId": 12,
+      "description": "Elicitation-defined gesture demonstrated for the cue \"Pitch yellow cube down\".",
+      "video": "StudyMaterials/ED/20_pitch_downED.mp4"
+    },
+    {
+      "source": "ED",
+      "referentId": 13,
+      "description": "Elicitation-defined gesture demonstrated for the cue \"Enlarge yellow cube\".",
+      "video": "StudyMaterials/ED/7_enlargeED.mp4"
+    },
+    {
+      "source": "ED",
+      "referentId": 14,
+      "description": "Elicitation-defined gesture demonstrated for the cue \"Shrink yellow cube\".",
+      "video": "StudyMaterials/ED/9_shrinkED.mp4"
+    },
+    {
+      "source": "ED",
+      "referentId": 15,
+      "description": "Elicitation-defined gesture demonstrated for the cue \"Create object\".",
+      "video": "StudyMaterials/ED/1_createED.mp4"
+    },
+    {
+      "source": "ED",
+      "referentId": 16,
+      "description": "Elicitation-defined gesture demonstrated for the cue \"Destroy yellow cube\".",
+      "video": "StudyMaterials/ED/3_destroyED.mp4"
+    },
+    {
+      "source": "ED",
+      "referentId": 17,
+      "description": "Elicitation-defined gesture demonstrated for the cue \"Select yellow cube\".",
+      "video": "StudyMaterials/ED/5_selectED.mp4"
+    },
+    {
+      "source": "ED",
+      "referentId": 18,
+      "description": "Elicitation-defined gesture demonstrated for the cue \"Select both yellow cube and green sphere\".",
+      "video": "StudyMaterials/ED/6_select_bothED.mp4"
+    },
+    {
+      "source": "ED",
+      "referentId": 19,
+      "description": "Elicitation-defined gesture demonstrated for the cue \"Destroy both yellow cube and green sphere\".",
+      "video": "StudyMaterials/ED/4_destroy_bothED.mp4"
+    },
+    {
+      "source": "ED",
+      "referentId": 20,
+      "description": "Elicitation-defined gesture demonstrated for the cue \"Create two objects at the same time\".",
+      "video": "StudyMaterials/ED/2_create_bothED.mp4"
+    },
+    {
+      "source": "ED",
+      "referentId": 21,
+      "description": "Elicitation-defined gesture demonstrated for the cue \"Enlarge both yellow cube and green sphere\".",
+      "video": "StudyMaterials/ED/8_enlarge_bothED.mp4"
+    },
+    {
+      "source": "ED",
+      "referentId": 22,
+      "description": "Elicitation-defined gesture demonstrated for the cue \"Shrink both yellow cube and green sphere\".",
+      "video": "StudyMaterials/ED/10_shrink_bothED.mp4"
+    },
+    {
+      "source": "XD",
+      "referentId": 1,
+      "description": "Expert-defined gesture demonstrated for the cue \"Move yellow cube to the right side of purple capsule\".",
+      "video": "StudyMaterials/XD/16_move_rightXD.mp4"
+    },
+    {
+      "source": "XD",
+      "referentId": 2,
+      "description": "Expert-defined gesture demonstrated for the cue \"Move yellow cube to the left side of blue cylinder\".",
+      "video": "StudyMaterials/XD/15_move_leftXD.mp4"
+    },
+    {
+      "source": "XD",
+      "referentId": 3,
+      "description": "Expert-defined gesture demonstrated for the cue \"Move yellow cube up\".",
+      "video": "StudyMaterials/XD/13_move_upXD.mp4"
+    },
+    {
+      "source": "XD",
+      "referentId": 4,
+      "description": "Expert-defined gesture demonstrated for the cue \"Move yellow cube down\".",
+      "video": "StudyMaterials/XD/14_move_downXD.mp4"
+    },
+    {
+      "source": "XD",
+      "referentId": 5,
+      "description": "Expert-defined gesture demonstrated for the cue \"Move yellow cube towards yourself\".",
+      "video": "StudyMaterials/XD/11_move_towardsXD.mp4"
+    },
+    {
+      "source": "XD",
+      "referentId": 6,
+      "description": "Expert-defined gesture demonstrated for the cue \"Move yellow cube away from yourself\".",
+      "video": "StudyMaterials/XD/12_move_awayXD.mp4"
+    },
+    {
+      "source": "XD",
+      "referentId": 7,
+      "description": "Expert-defined gesture demonstrated for the cue \"Roll yellow cube clockwise\".",
+      "video": "StudyMaterials/XD/21_roll_clockwiseXD.mp4"
+    },
+    {
+      "source": "XD",
+      "referentId": 8,
+      "description": "Expert-defined gesture demonstrated for the cue \"Roll yellow cube counter clockwise\".",
+      "video": "StudyMaterials/XD/22_roll_counterclockwiseXD.mp4"
+    },
+    {
+      "source": "XD",
+      "referentId": 9,
+      "description": "Expert-defined gesture demonstrated for the cue \"Yaw yellow cube to left\".",
+      "video": "StudyMaterials/XD/17_yaw_leftXD.mp4"
+    },
+    {
+      "source": "XD",
+      "referentId": 10,
+      "description": "Expert-defined gesture demonstrated for the cue \"Yaw yellow cube to right\".",
+      "video": "StudyMaterials/XD/18_yaw_rightXD.mp4"
+    },
+    {
+      "source": "XD",
+      "referentId": 11,
+      "description": "Expert-defined gesture demonstrated for the cue \"Pitch yellow cube up\".",
+      "video": "StudyMaterials/XD/19_pitch_upXD.mp4"
+    },
+    {
+      "source": "XD",
+      "referentId": 12,
+      "description": "Expert-defined gesture demonstrated for the cue \"Pitch yellow cube down\".",
+      "video": "StudyMaterials/XD/20_pitch_downXD.mp4"
+    },
+    {
+      "source": "XD",
+      "referentId": 13,
+      "description": "Expert-defined gesture demonstrated for the cue \"Enlarge yellow cube\".",
+      "video": "StudyMaterials/XD/7_enlargeXD.mp4"
+    },
+    {
+      "source": "XD",
+      "referentId": 14,
+      "description": "Expert-defined gesture demonstrated for the cue \"Shrink yellow cube\".",
+      "video": "StudyMaterials/XD/9_shrinkXD.mp4"
+    },
+    {
+      "source": "XD",
+      "referentId": 15,
+      "description": "Expert-defined gesture demonstrated for the cue \"Create object\".",
+      "video": "StudyMaterials/XD/1_createXD.mp4"
+    },
+    {
+      "source": "XD",
+      "referentId": 16,
+      "description": "Expert-defined gesture demonstrated for the cue \"Destroy yellow cube\".",
+      "video": "StudyMaterials/XD/3_destroyXD.mp4"
+    },
+    {
+      "source": "XD",
+      "referentId": 17,
+      "description": "Expert-defined gesture demonstrated for the cue \"Select yellow cube\".",
+      "video": "StudyMaterials/XD/5_selectXD.mp4"
+    },
+    {
+      "source": "XD",
+      "referentId": 18,
+      "description": "Expert-defined gesture demonstrated for the cue \"Select both yellow cube and green sphere\".",
+      "video": "StudyMaterials/XD/6_select_bothXD.mp4"
+    },
+    {
+      "source": "XD",
+      "referentId": 19,
+      "description": "Expert-defined gesture demonstrated for the cue \"Destroy both yellow cube and green sphere\".",
+      "video": "StudyMaterials/XD/4_destroy_bothXD.mp4"
+    },
+    {
+      "source": "XD",
+      "referentId": 20,
+      "description": "Expert-defined gesture demonstrated for the cue \"Create two objects at the same time\".",
+      "video": "StudyMaterials/XD/2_create_bothXD.mp4"
+    },
+    {
+      "source": "XD",
+      "referentId": 21,
+      "description": "Expert-defined gesture demonstrated for the cue \"Enlarge both yellow cube and green sphere\".",
+      "video": "StudyMaterials/XD/8_enlarge_bothXD.mp4"
+    },
+    {
+      "source": "XD",
+      "referentId": 22,
+      "description": "Expert-defined gesture demonstrated for the cue \"Shrink both yellow cube and green sphere\".",
+      "video": "StudyMaterials/XD/10_shrink_bothXD.mp4"
+    }
+  ]
+}

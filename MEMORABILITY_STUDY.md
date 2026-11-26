@@ -1,8 +1,7 @@
 # Gesture memorability study on Quest 3
 
-The active development branch is `wizardOfOZ` . It contains the combined animation,
-recording, and six-block study work. The direct-interaction practice scene remains
-available separately.
+This Unity project contains the six-block study, its tutorial videos, recording
+controls, and a separate direct-interaction practice scene.
 
 The paper is **Recall This Gesture? Investigating Gesture Memorability in Extended
 Reality**, DOI [10.1109/TVCG.2026.3678203](https://doi.org/10.1109/TVCG.2026.3678203).
@@ -33,12 +32,14 @@ scene is not used to judge or execute measured gestures.
 - Three gesture sources: ED (elicitation-defined), UD (user-defined), XD (expert-defined).
 - Groups 1–3 start with the regular blocks. Groups 4–6 start with the LLM blocks.
   Each group uses the same source order for both sets of blocks.
-- For every referent, training/creation immediately followed by reinforcement of
-  that same referent. Repeat for all 22 referents in the block.
-- A 300-second drawing interval, a PC alarm when it expires, instructions to be read
-  aloud, and 22 recall trials per block. The six blocks total 396 opportunities.
-- Assigned tutorial playback during ED/XD training. UD training asks the participant
-  to create a gesture. Tutorials cannot be shown through the operator controls in recall.
+- Each block has 22 training and reinforcement pairs. In ED and XD, the participant
+  watches the assigned video in the headset and first performs the gesture during
+  reinforcement. In UD, the participant creates a gesture and repeats it during
+  reinforcement. The same procedure applies in the matching LLM blocks.
+- After the 22 pairs, the participant takes a 300-second drawing break. A PC alarm
+  signals when the operator can give the recall instructions and begin the 22 recall trials.
+  The six blocks total 88 tutorial viewings and 308 gesture response opportunities,
+  including 132 recall trials.
 - Separate researcher commands for response animation, no gesture attempt, and next cue.
 - Session-specific participant records, saved random orders, event timing, external
   recording references, notes/synchronization markers, and blank recall coding sheets.
@@ -47,13 +48,11 @@ scene is not used to judge or execute measured gestures.
 
 ## What is still needed before claiming a reproduction
 
-The original tutorial videos and gesture definitions are not in either supplied repo.
-Use the [publisher page](https://ieeexplore.ieee.org/document/11457803/) to look for
-supplementary/multimedia attachments. The paper identifies Appendix D as containing
-gesture-set information. If the videos are not included, request the 22 ED and
-22 XD tutorials, gesture definitions, original instructions, and coding rubric from
-Prof. Ortega or corresponding author Zahra Borhani. The author's paper copy is at
-[NUILab](https://nuilab.org/pubs/10.1109_TVCG.2026.3678203.pdf).
+The repository includes the researcher-supplied ED and XD demonstrations. Confirm
+their correspondence to the published gesture sets in Appendix D, and obtain the
+original participant instructions and approved scoring rubric before claiming a
+reproduction. [Publisher page](https://ieeexplore.ieee.org/document/11457803/) ·
+[Author's paper copy](https://nuilab.org/pubs/10.1109_TVCG.2026.3678203.pdf)
 
 Two implementation choices remain to be checked against those original materials:
 
@@ -78,15 +77,25 @@ checking the complete procedure against the authors' materials.
 
 ## Prepare the gesture materials
 
-Copy `StudyMaterials.example.json` outside the repository, alongside folders `ED`
-and `XD`. Fill in its provenance and all 44 original gesture descriptions. Put the
-correct clip at each listed path, or update the paths. IDs map to the supplied
-project's prompts and are defined in `StudyReferents` in `MemorabilityProtocol.cs`.
-Do not substitute generic pinch/grab gestures for original ED/XD definitions.
+The operator defaults to the repository's [StudyMaterials.json](StudyMaterials.json).
+It maps each of the 22 commands to an MP4 in [StudyMaterials/ED](StudyMaterials/ED)
+and another in [StudyMaterials/XD](StudyMaterials/XD). The videos retain their
+supplied filenames. The mapping uses the action name because the source numbering
+differs from Unity's referent IDs. For example, `1_createED.mp4` demonstrates
+Unity referent 15, **Create object**. Regular and LLM blocks share the videos for
+their gesture source.
+
+The supplied ED files for **Destroy yellow cube** (referent 16, `3_destroyED.mp4`)
+and **Select yellow cube** (referent 17, `5_selectED.mp4`) contain identical footage.
+Confirm the intended demonstrations for these two commands before collecting measured ED trials.
+
+To use a different set, copy `StudyMaterials.example.json`, fill in its provenance
+and tutorial entries, and choose **Select tutorial manifest** in the operator.
+Relative video paths resolve from the manifest's folder.
 
 Measured-session setup rejects missing, duplicate, undescribed, or nonexistent video
 entries. It also requires an external participant recording reference and the
-300-second interval. Playback must finish before a training response can be recorded.
+300-second interval. The operator can begin ED/XD reinforcement after playback finishes.
 The manifest SHA-256 is recorded for provenance; retain the exact manifest and media
 with the study records because hashing the manifest does not hash the video bytes.
 
@@ -106,13 +115,17 @@ with the study records because hashing the manifest does not hash the video byte
    including both hands. The study operator can start, stop, save, and retry recordings;
    see the Windows/Quest validation section below.
 7. With the participant wearing the headset and tracking active, begin the session.
-8. During ED/XD training, play the assigned tutorial. If no materials exist, only a
-   pilot may use **PILOT ONLY: use tutorial placeholder** to test the flow. This is
-   not gesture training and those sessions must not be treated as reproduction data.
-9. After a gesture, use **Gesture performed → trigger object response** (Right arrow).
-   During recall, use **No gesture attempt** when appropriate. Training and reinforcement
-   require a performed gesture. After the response, choose **Next**
-   (Up arrow). Always wait for the intended response animation before advancing.
+8. In ED/XD training, the assigned clip starts automatically in the headset. Ask
+   the participant to watch. When the clip finishes, choose **Begin reinforcement**.
+   The participant now performs the demonstrated gesture for the same command.
+   For a pilot without working media, **PILOT ONLY: use tutorial placeholder**
+   exercises this transition. In UD training, ask the participant to invent a
+   gesture, record the creation outcome, choose the object response, and advance
+   to reinforcement.
+9. During reinforcement, use **Gesture Performed** after the movement, then choose
+   the object response. During recall, record the evaluation first, including
+   **No Gesture** if applicable. Choose **Next phase / cue** after the response
+   and any animation have finished.
 10. After all training/reinforcement pairs, the participant removes the headset and
     draws their favourite animal. The operator sees the timer. The app prevents early
     entry into recall; it does not automatically begin trials when the alarm sounds.
@@ -166,8 +179,10 @@ under the same research directory. The default research directory is
   fields. The block label identifies the regular or LLM block.
 
 Match event markers to the external video using the session/recording reference and
-recorded synchronization notes. ED/XD recall must be compared with the participant's
-learned interpretation in reinforcement; UD recall with their own created gesture.
+recorded synchronization notes. In ED/XD training, `tutorial_completed` in
+`events.csv` marks the end of the video. Gesture recording starts with reinforcement,
+which provides the participant's demonstrated baseline for coding recall. For UD,
+use the participant's own created gesture as the baseline.
 If a UD gesture changes during training, record a note identifying the replacement
 baseline in the video. Confirm the original rubric for strict and partial coding.
 Scoring and coder agreement remain an external video-analysis step.
@@ -185,7 +200,8 @@ Run these Unity batch entry points, with separate log files:
   full schedules for all groups, phase/timing guards, saved orders, CSV/coding exports,
   material validation, and scene/Animator wiring.
 - `MotionMind.Editor.MemorabilityStudySmokeTest.Run` with `-batchmode -nographics`
-  and **without** `-quit`: the actual scene/controller runs a 396-opportunity pilot,
+  and **without** `-quit`: the scene/controller runs a six-block pilot with
+  88 tutorial placeholders and 308 gesture response opportunities,
   checks create-object visibility and on-disk event counts, then exits. It disables
   headset startup for that test and restores the XR setting afterward.
 
@@ -247,14 +263,14 @@ Meta references: [Unity camera setup](https://developers.meta.com/vr/documentati
 ### OBS pilot checks
 
 - With OBS closed, confirm **OBS Not Running**. Start OBS with its WebSocket server disabled and check the port/server guidance. Enable the server and verify automatic connection. Check that a wrong password gives **Authentication Failed** and pauses retries. Save the correct password, restart Unity, and check auto-connect. Clear the saved password and check that the next connection requires it.
-- Start a recording directly from OBS. Verify Unity cannot stop it. Stop it in OBS, then start a pilot trial from Unity. Leave **Record automatically when hands move** enabled. Set down the controllers and wait for **Armed. Waiting for hand movement.** Perform one gesture and hold still. Unity requests the OBS start when it detects tracked hand motion and stops and saves after about 1.25 seconds without detected motion. Verify that playback includes the start and end, and that the filename and `recordings.csv` match the trial and attempt. Check short, slow, finger-only and two-handed gestures. OBS startup takes time, so use manual start before a gesture if timing checks show its first frames are missing.
+- Start a recording directly from OBS. Verify Unity cannot stop it. Stop it in OBS, then advance a pilot session to a reinforcement trial. Leave **Record automatically when hands move** enabled. Set down the controllers and wait for **Armed. Waiting for hand movement.** Perform one gesture and hold still. Unity requests the OBS start when it detects tracked hand motion and stops and saves after about 1.25 seconds without detected motion. Verify that playback includes the start and end, and that the filename and `recordings.csv` match the trial and attempt. Check short, slow, finger-only and two-handed gestures. OBS startup takes time, so use manual start before a gesture if timing checks show its first frames are missing.
 - Verify that still hands leave OBS idle, a completed recording does not restart on the same trial, and a new trial or **Record Another Attempt** re-arms capture. To test manual capture, turn automatic recording off and use **F11** to start and **F12** to stop and save with the operator window focused. Customized shortcuts are shown on the buttons.
 - Interrupt the WebSocket mid-take and restore it. Confirm Unity reconnects, keeps the trial blocked, and preserves the attempt. If an active output cannot be attributed to the study, inspect it in OBS and stop it there if appropriate. Check the original OBS output, then flag the attempt or record another. An interrupted attempt with no verified copy must never appear saved.
 - Verify that Unity remains interactive during retries and saves and that Quest tracking remains responsive. Switch the OBS program scene and check that Unity asks for a new footage review.
 
 ### Six-block storage check
 
-Start a pilot with a new participant ID. Use **Open participant recordings** under **Session details and files** to check the six block folders. In any trial, use **Open Gesture Folder** to verify that the folder name matches the cue. Save a clip and verify its phase and attempt in the filename and its path in the session's `recordings.csv`. Repeat in an `-LLM` block and use its locally saved clips for manual upload.
+Start a pilot with a new participant ID. Use **Open participant recordings** under **Session details and files** to check the six block folders. During reinforcement, use **Open Gesture Folder** to verify that the folder name matches the cue. Save a clip and verify its phase and attempt in the filename and its path in the session's `recordings.csv`. Repeat in an `-LLM` block and use its locally saved clips for manual upload.
 
 ## Legacy assisted-session validation
 
@@ -277,6 +293,7 @@ These steps apply to the earlier three-block workflow with an in-app assistance 
 The six-block protocol, recording controls, storage layout, manual assistance code,
 and animation corrections are implemented. The Quest camera and visible hands have
 been reported working by the researcher. A complete Windows/Quest/OBS run and Unity
-checks have not been recorded in this repository. The 44 ED/XD tutorial videos and
-approved scoring rubric are still needed for measured sessions. Pilot placeholders
-are for testing the flow only.
+checks have not been recorded in this repository. The 44 ED/XD tutorial videos
+are bundled with the project. In a headset pilot, confirm playback for both sources
+and verify that each demonstrated action carries into reinforcement. Confirm the
+scoring rubric before coding measured sessions.
