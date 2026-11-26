@@ -54,8 +54,9 @@ namespace MotionMind.Study
         public GestureSource Source => blocks[BlockIndex].source;
         public string BlockLabel => blocks[BlockIndex].Label;
         public string RecordingCondition => blocks[BlockIndex].forLlm ? "llm" : configuration.condition;
-        public int TotalResponses => blocks.Sum(block => block.learningOrder.Length * 2 + block.recallOrder.Length);
+        public int TotalResponses => blocks.Sum(block => block.learningOrder.Length * (block.source == GestureSource.UD ? 2 : 1) + block.recallOrder.Length);
         public bool HasTrial => Phase == StudyPhase.Training || Phase == StudyPhase.Reinforcement || Phase == StudyPhase.Recall;
+        public bool IsTutorialTraining => Phase == StudyPhase.Training && Source != GestureSource.UD;
         public int ReferentId => !HasTrial ? 0 : (Phase == StudyPhase.Recall ? blocks[BlockIndex].recallOrder : blocks[BlockIndex].learningOrder)[TrialIndex];
 
         public MemorabilityProtocol(StudyConfiguration config)
@@ -124,17 +125,17 @@ namespace MotionMind.Study
         public void ConfirmTutorial()
         {
             RequireActive();
-            if (Phase != StudyPhase.Training || Source == GestureSource.UD)
-                throw new InvalidOperationException("Tutorials belong to ED/XD training only.");
+            if (!IsTutorialTraining || TutorialShown)
+                throw new InvalidOperationException("Only the current ED/XD training video can be completed, once.");
             TutorialShown = true;
         }
 
-        public bool CanRecordResponse => !Paused && HasTrial && (Phase != StudyPhase.Training || Source == GestureSource.UD || TutorialShown);
+        public bool CanRecordResponse => !Paused && HasTrial && !IsTutorialTraining;
 
         public void CompleteResponse(double now)
         {
             RequireActive();
-            if (!CanRecordResponse) throw new InvalidOperationException("Show the assigned tutorial before recording the training response.");
+            if (!CanRecordResponse) throw new InvalidOperationException("This phase does not take a gesture response.");
             Responses++;
             if (Phase == StudyPhase.Training) Phase = StudyPhase.Reinforcement;
             else if (Phase == StudyPhase.Reinforcement) {
@@ -158,7 +159,11 @@ namespace MotionMind.Study
         public void AdvanceBoundary(double now)
         {
             RequireActive();
-            if (Phase == StudyPhase.Drawing) {
+            if (IsTutorialTraining) {
+                if (!TutorialShown) throw new InvalidOperationException("Wait for the assigned video to finish before reinforcement.");
+                Phase = StudyPhase.Reinforcement;
+            }
+            else if (Phase == StudyPhase.Drawing) {
                 if (DrawingRemaining(now) > 0) throw new InvalidOperationException("The drawing interval has not finished.");
                 Phase = StudyPhase.RecallInstructions;
             }

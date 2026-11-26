@@ -41,6 +41,8 @@ namespace MotionMind.Editor
         }
         void OnEnable()
         {
+            if (string.IsNullOrEmpty(configuration.materialsManifest))
+                configuration.materialsManifest = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "StudyMaterials.json"));
             ffmpegPath = EditorPrefs.GetString("MotionMind.FfmpegExecutable", "");
             researchRoot = EditorPrefs.GetString("MotionMind.ResearchDataDirectory", "");
             recordingStartKey = (KeyCode)EditorPrefs.GetInt("MotionMind.ObsStartKey", (int)KeyCode.F11);
@@ -576,6 +578,8 @@ namespace MotionMind.Editor
             if (protocol.Paused) next = "Resume the session.";
             else if (study.Recording.Active || study.Recording.Busy) next = "Watch the OBS recording status above.";
             else if (study.Recording.BlocksTrial) next = "Resolve the OBS recording state.";
+            else if (protocol.IsTutorialTraining) next = protocol.TutorialShown ? "Begin reinforcement when the participant is ready." :
+                study.TutorialPlaying ? "The participant is watching the assigned video in the headset." : "Play the assigned video in the headset.";
             else if (protocol.CanRecordResponse && protocol.configuration.recordGestures && !study.CanChooseObjectResponse &&
                 !study.Recording.FootageVerified) next = "Finish the OBS footage check before the participant gestures.";
             else if (study.AutomaticGestureRecording && study.Recording.AwaitingAutomaticAttempt)
@@ -721,22 +725,25 @@ namespace MotionMind.Editor
             if (protocol.HasTrial) {
                 EditorGUILayout.LabelField("Trial / referent", (protocol.TrialIndex + 1) + " of 22 / " + protocol.ReferentId);
                 EditorGUILayout.HelpBox(StudyReferents.DisplayPrompt(protocol.ReferentId), MessageType.None);
-                DrawRecording(study);
-                if (protocol.Phase == StudyPhase.Training && protocol.Source != GestureSource.UD && !protocol.TutorialShown) {
-                    using (new EditorGUI.DisabledScope(study.TutorialPlaying || protocol.Paused)) {
-                        if (GUILayout.Button("Play assigned gesture tutorial")) study.PlayTutorial();
-                        if (protocol.configuration.pilot && GUILayout.Button("PILOT ONLY: use tutorial placeholder")) study.ConfirmPilotTutorial();
+                if (protocol.IsTutorialTraining) {
+                    if (!protocol.TutorialShown && !study.TutorialPlaying) {
+                        using (new EditorGUI.DisabledScope(protocol.Paused || !study.HeadTracked)) {
+                            if (GUILayout.Button("Play assigned gesture tutorial")) study.PlayTutorial();
+                            if (protocol.configuration.pilot && GUILayout.Button("PILOT ONLY: use tutorial placeholder")) study.ConfirmPilotTutorial();
+                        }
                     }
-                }
-                DrawManualResponse(study);
-                if (protocol.Phase == StudyPhase.Recall && protocol.configuration.condition == "assisted") {
-                    DrawManualLlm(study);
-                    showLegacyInstantAssistance = EditorGUILayout.Foldout(showLegacyInstantAssistance, "Legacy Instant backend controls", true);
-                    if (showLegacyInstantAssistance) DrawAssistance(study);
+                } else {
+                    DrawRecording(study);
+                    DrawManualResponse(study);
+                    if (protocol.Phase == StudyPhase.Recall && protocol.configuration.condition == "assisted") {
+                        DrawManualLlm(study);
+                        showLegacyInstantAssistance = EditorGUILayout.Foldout(showLegacyInstantAssistance, "Legacy Instant backend controls", true);
+                        if (showLegacyInstantAssistance) DrawAssistance(study);
+                    }
                 }
                 EditorGUILayout.Space();
                 using (new EditorGUI.DisabledScope(!study.CanAdvanceTrial || study.ManualLlm.BlocksAdvance))
-                    if (GUILayout.Button("Next phase / cue (Up arrow)", GUILayout.Height(32))) study.Next();
+                    if (GUILayout.Button(protocol.IsTutorialTraining ? "Begin reinforcement (Up arrow)" : "Next phase / cue (Up arrow)", GUILayout.Height(32))) study.Next();
             }
             else if (protocol.Phase == StudyPhase.Drawing) {
                 double remaining = protocol.DrawingRemaining(study.Now);

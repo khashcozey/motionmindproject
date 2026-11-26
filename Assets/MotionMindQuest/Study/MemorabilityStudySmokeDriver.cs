@@ -118,7 +118,20 @@ namespace MotionMind.Study
                     Check(Mathf.Abs(cube.transform.localScale.x - expectedStartScale) < 0.001f,
                         "New cues must begin at their assigned scale, with enlargement only for solo shrink.");
                     Check(controller.promptLabel.text == StudyReferents.DisplayPrompt(protocol.ReferentId), "Participant prompt must match the live protocol referent.");
-                    if (protocol.Phase == StudyPhase.Training && protocol.Source != GestureSource.UD) controller.ConfirmPilotTutorial();
+                    if (protocol.IsTutorialTraining) {
+                        int referent = protocol.ReferentId;
+                        Check(!controller.CanAdvanceTrial && !controller.CanManualRespond && !controller.Recording.AwaitingAutomaticAttempt,
+                            "Video training must wait for playback without arming gesture capture.");
+                        controller.ConfirmPilotTutorial();
+                        Check(controller.CanAdvanceTrial && !controller.ResponseRecorded && !controller.CanManualRespond &&
+                            !controller.Recording.CanStart && !controller.Recording.AwaitingAutomaticAttempt,
+                            "A finished tutorial must enable reinforcement without a gesture, animation, or recording.");
+                        controller.Next();
+                        Check(controller.Error == null && protocol.Phase == StudyPhase.Reinforcement && protocol.ReferentId == referent &&
+                            controller.CanManualRespond, "The participant must first perform the demonstrated gesture during reinforcement.");
+                        yield return null;
+                        continue;
+                    }
                     if (protocol.Phase == StudyPhase.Training && protocol.Source == GestureSource.UD && !checkedUdCreation) {
                         int before = protocol.Responses;
                         controller.DemonstrateObjectAnimation();
@@ -171,11 +184,13 @@ namespace MotionMind.Study
                 Check(controller.Error == null, "Every phase transition must succeed.");
                 yield return null;
             }
-            Check(count == 396 && protocol.Responses == 396, "The scene and controller must complete all six blocks.");
+            Check(count == 308 && protocol.Responses == 308, "The six blocks must complete all 308 gesture response opportunities.");
             Check(checkedUdCreation, "UD creation path must be exercised.");
             var events = File.ReadAllLines(Path.Combine(controller.Log.directory, "events.csv"));
-            Check(events.Count(line => line.Contains("\"response_performed\"")) == 395, "Performed response markers must reach disk for animated responses.");
+            Check(events.Count(line => line.Contains("\"response_performed\"")) == 307, "Performed response markers must reach disk for animated responses.");
             var woz = File.ReadAllLines(Path.Combine(controller.Log.directory, "woz-events.csv"));
+            Check(!woz.Any(line => line.Contains("\"ED\",\"Training\"") || line.Contains("\"XD\",\"Training\"")),
+                "ED/XD video viewings must not produce gesture or object-response records.");
             Check(woz.Any(line => line.Contains("\"Incorrect\"") && line.Contains("\"action_executed\"")),
                 "Alternative action and independent incorrect evaluation must reach the WoZ log.");
             Check(woz.Any(line => line.Contains("\"NoGesture\"") && line.Contains("\"no_object_response\"")),
