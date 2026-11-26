@@ -1,6 +1,6 @@
 # Gesture memorability study on Quest 3
 
-The active development branch is `wizardOfOZ`. It contains the combined animation,
+The active development branch is `wizardOfOZ` . It contains the combined animation,
 recording, and six-block study work. The direct-interaction practice scene remains
 available separately.
 
