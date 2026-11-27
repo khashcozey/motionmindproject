@@ -37,9 +37,9 @@ namespace MotionMind.Study
         public int ExecutedIntentId { get; private set; }
         public bool AnimationPending { get; private set; }
         public bool CanResetObjects => Protocol != null && Protocol.HasTrial && !Protocol.Paused && AnimationPending && AnimationFinished && !Recording.BlocksTrial;
-        public bool CanAdvanceTrial => Protocol != null && Protocol.HasTrial && !Protocol.Paused && !Recording.BlocksTrial &&
-            (Protocol.IsTutorialTraining ? Protocol.TutorialShown && HeadTracked : ResponseRecorded && AnimationFinished);
-        public bool CanManualRespond => Protocol != null && Protocol.CanRecordResponse && !ResponseRecorded && !PredictedApplied && !AnimationPending && !Recording.BlocksTrial && HeadTracked &&
+        public bool CanAdvanceTrial => Protocol != null && Protocol.HasTrial && !Protocol.Paused && !Recording.BlocksTrial && HeadsetReady &&
+            (Protocol.IsTutorialTraining ? Protocol.TutorialShown && !TutorialPlaying : ResponseRecorded && AnimationFinished);
+        public bool CanManualRespond => Protocol != null && Protocol.CanRecordResponse && !ResponseRecorded && !PredictedApplied && !AnimationPending && !Recording.BlocksTrial && HeadsetReady &&
             !(Protocol.configuration.condition == "assisted" && Protocol.Phase == StudyPhase.Recall && UnaidedObservation == null) &&
             !(Protocol.configuration.condition == "assisted" && Protocol.Phase == StudyPhase.Recall && AiState == "analyzing");
         public GestureCapture Capture { get; private set; } = new GestureCapture();
@@ -58,6 +58,7 @@ namespace MotionMind.Study
         Coroutine pending;
         AiAudit audit;
         public bool TutorialPlaying => preparingVideo || tutorialSurface.gameObject.activeSelf;
+        public bool TutorialPlayed { get; private set; }
         // Used by automated Play-mode checks to isolate their pilot records.
         public string SessionOutputRoot { get; set; }
         public double Now => Time.realtimeSinceStartupAsDouble;
@@ -68,6 +69,8 @@ namespace MotionMind.Study
                 return head.isValid && head.TryGetFeatureValue(CommonUsages.isTracked, out bool tracked) && tracked;
             }
         }
+        public bool HeadsetHasInputFocus => !requiresHeadset || !OVRPlugin.initialized || OVRManager.hasInputFocus;
+        public bool HeadsetReady => HeadTracked && HeadsetHasInputFocus;
 
         GestureMaterials materials;
         Transform worldStimuli;
@@ -149,16 +152,11 @@ namespace MotionMind.Study
                 ActionAnimatorFinished(cube, cubeActionClip, ref cubeActionSeen);
                 ActionAnimatorFinished(sphere, sphereActionClip, ref sphereActionSeen);
             }
-            if (Protocol.configuration.condition == "assisted" && Protocol.Phase == StudyPhase.Recall && !Protocol.Paused && !ResponseRecorded) Capture.Update();
-            if (Protocol.HasTrial && !Protocol.Paused && !HeadTracked) {
-                Act(() => {
-                    CancelAi();
-                    Protocol.SetPaused(true);
-                    if (video.isPlaying) video.Pause();
-                    Log.Append("tracking_lost_session_paused", Protocol, Now);
-                    RefreshLabels();
-                });
+            if (Protocol.HasTrial && !Protocol.Paused) {
+                if (!HeadTracked) Act(() => SetPaused(true, "tracking_lost_session_paused"));
+                else if (!HeadsetHasInputFocus) Act(() => SetPaused(true, "headset_input_focus_lost_session_paused"));
             }
+            if (Protocol.configuration.condition == "assisted" && Protocol.Phase == StudyPhase.Recall && !Protocol.Paused && !ResponseRecorded) Capture.Update();
             if (Protocol.Phase == StudyPhase.Drawing && !drawingAlarmPlayed && Protocol.DrawingRemaining(Now) <= 0) {
                 drawingAlarmPlayed = true;
                 Act(() => {
@@ -178,7 +176,7 @@ namespace MotionMind.Study
 
             bool canWatch = AutomaticGestureRecording && !aborting && !fatalLoggingError &&
                 Protocol != null && Protocol.configuration.recordGestures && Protocol.CanRecordResponse &&
-                !ResponseRecorded && !AnimationPending && HeadTracked &&
+                !ResponseRecorded && !AnimationPending && HeadsetReady &&
                 Recording.FootageVerified && (automaticRecordingStarted || Recording.AwaitingAutomaticAttempt);
             if (!canWatch) {
                 ResetGestureMotion();
@@ -263,7 +261,7 @@ namespace MotionMind.Study
         {
             Act(() => {
                 if (Protocol != null) throw new InvalidOperationException("A session already exists in this Play run. Stop and restart Play for a new participant.");
-                if (!HeadTracked) throw new InvalidOperationException("The participant must wear the headset with Quest Link tracking active before the session begins.");
+                if (!HeadsetReady) throw new InvalidOperationException("The study must be visible in the tracked headset before the session begins.");
                 if (string.IsNullOrWhiteSpace(configuration.pairId) || configuration.pairId == "UNASSIGNED" ||
                     string.IsNullOrWhiteSpace(configuration.runId) || configuration.runId == "UNASSIGNED")
                     throw new InvalidOperationException("Enter explicit pair and run IDs.");
@@ -331,12 +329,25 @@ namespace MotionMind.Study
             Place(GameObject.Find("Cylinder")?.transform, "Cylinder", new Vector3(-2.8f, 0, 0), 0.7f);
             Place(GameObject.Find("CapsuleParent")?.transform, "CapsuleParent", new Vector3(2.8f, 0, 0), 1.1f);
             PlaceParticipantInstructions(head);
+            PlaceTutorialPanel(head);
             ManualLlm.Initialize(this, promptLabel);
             if (requiresHeadset && QualitySettings.antiAliasing == 0) {
                 QualitySettings.antiAliasing = 2;
                 enabledStudyMsaa = true;
             }
             head.allowMSAA = true;
+        }
+
+        void PlaceTutorialPanel(Camera head)
+        {
+            var canvas = tutorialSurface.GetComponentInParent<Canvas>(true);
+            var panel = (RectTransform)canvas.transform;
+            panel.SetParent(worldStimuli, false);
+            // Keep the video below the instructions and in front of the stimulus meshes.
+            panel.localPosition = new Vector3(0, 0, -1.25f);
+            panel.localRotation = Quaternion.identity;
+            panel.localScale = Vector3.one * 0.005f;
+            canvas.worldCamera = head;
         }
 
         void PlaceParticipantInstructions(Camera head)
@@ -390,16 +401,18 @@ namespace MotionMind.Study
         {
             Act(() => {
                 RequireSession();
-                if (Protocol.Paused || !HeadTracked || !Protocol.IsTutorialTraining)
-                    throw new InvalidOperationException("Tutorials are available during ED/XD training only.");
-                if (TutorialPlaying || Protocol.TutorialShown) throw new InvalidOperationException("This tutorial has already started or finished.");
+                if (Protocol.Paused || !HeadsetReady || !Protocol.IsTutorialTraining)
+                    throw new InvalidOperationException("Play the video during active ED/XD training with the study visible in the headset.");
+                if (TutorialPlaying) throw new InvalidOperationException("Wait for the current playback to finish before replaying.");
                 var path = AssignedTutorialPath();
                 if (!File.Exists(path))
                     throw new InvalidOperationException("No tutorial video is available for this gesture. Pilot sessions can explicitly mark a placeholder.");
-                Log.Append("tutorial_requested", Protocol, Now, Path.GetRelativePath(materials.root, path));
+                Log.Append(TutorialPlayed ? "tutorial_replay_requested" : "tutorial_requested",
+                    Protocol, Now, Path.GetRelativePath(materials.root, path));
                 video.url = new Uri(path).AbsoluteUri;
                 preparingVideo = true;
                 video.Prepare();
+                RefreshLabels();
             });
         }
 
@@ -754,7 +767,7 @@ namespace MotionMind.Study
                 if (Recording.BlocksTrial) throw new InvalidOperationException("Stop and save OBS recording before advancing.");
                 Log.Append("advance_requested", Protocol, Now);
                 if (Protocol.IsTutorialTraining) {
-                    if (!CanAdvanceTrial) throw new InvalidOperationException("Finish the assigned video and restore tracking before reinforcement.");
+                    if (!CanAdvanceTrial) throw new InvalidOperationException("Finish video playback and return to the study in the headset before reinforcement.");
                     Protocol.AdvanceBoundary(Now);
                 }
                 else if (Protocol.HasTrial) {
@@ -765,8 +778,8 @@ namespace MotionMind.Study
                     Protocol.CompleteResponse(Now);
                 }
                 else {
-                    if ((Protocol.Phase == StudyPhase.RecallInstructions || Protocol.Phase == StudyPhase.BetweenBlocks) && !HeadTracked)
-                        throw new InvalidOperationException("Wait for head tracking before beginning another trial block.");
+                    if ((Protocol.Phase == StudyPhase.RecallInstructions || Protocol.Phase == StudyPhase.BetweenBlocks) && !HeadsetReady)
+                        throw new InvalidOperationException("Return to the study in the tracked headset before beginning another trial block.");
                     Protocol.AdvanceBoundary(Now);
                 }
                 EnterState();
@@ -777,16 +790,22 @@ namespace MotionMind.Study
         {
             Act(() => {
                 RequireSession();
-                if (Protocol.Paused && !HeadTracked) throw new InvalidOperationException("Restore headset tracking before resuming a trial.");
-                Protocol.SetPaused(!Protocol.Paused);
-                if (Protocol.Paused) {
-                    CancelAi();
-                    if (video.isPlaying) video.Pause();
-                }
-                else if (tutorialSurface.gameObject.activeSelf && !Protocol.TutorialShown && !preparingVideo) video.Play();
-                Log.Append(Protocol.Paused ? "paused" : "resumed", Protocol, Now);
-                RefreshLabels();
+                if (Protocol.Paused && !HeadsetReady)
+                    throw new InvalidOperationException("Return to the study in the tracked headset before resuming.");
+                SetPaused(!Protocol.Paused, Protocol.Paused ? "resumed" : "paused");
             });
+        }
+
+        void SetPaused(bool paused, string eventType)
+        {
+            Protocol.SetPaused(paused);
+            if (paused) {
+                CancelAi();
+                if (video.isPlaying) video.Pause();
+            }
+            else if (tutorialSurface.gameObject.activeSelf) video.Play();
+            Log.Append(eventType, Protocol, Now);
+            RefreshLabels();
         }
 
         public void AddNote(string note) { Act(() => { RequireSession(); Log.Append("researcher_note", Protocol, Now, note); }); }
@@ -805,9 +824,7 @@ namespace MotionMind.Study
                 RequireSession();
                 CancelAi();
                 Protocol.Abort();
-                tutorialSurface.gameObject.SetActive(false);
-                video.Stop();
-                preparingVideo = false;
+                StopTutorial();
                 Log.Append("session_aborted", Protocol, Now);
                 RefreshLabels();
             });
@@ -826,10 +843,9 @@ namespace MotionMind.Study
             UnaidedObservation = null;
             AiResult = null; AiState = "idle"; AiError = null; PredictedApplied = false;
             Capture.Reset();
-            preparingVideo = false;
+            TutorialPlayed = false;
             drawingAlarmPlayed = false;
-            tutorialSurface.gameObject.SetActive(false);
-            video.Stop();
+            StopTutorial();
             ResetStimulus();
             Log.Append(Protocol.Phase == StudyPhase.Completed ? "session_completed" : "state_entered", Protocol, Now);
             RefreshLabels();
@@ -874,7 +890,7 @@ namespace MotionMind.Study
             switch (Protocol.Phase) {
                 case StudyPhase.Training:
                     phaseLabel.text = prefix + (Protocol.Source == GestureSource.UD ? "Create your gesture" :
-                        Protocol.TutorialShown ? "Wait for the researcher" : "Watch the gesture video"); break;
+                        Protocol.TutorialShown && !TutorialPlaying ? "Wait for the researcher" : "Watch the gesture video"); break;
                 case StudyPhase.Reinforcement:
                     phaseLabel.text = prefix + (Protocol.Source == GestureSource.UD ? "Repeat the same gesture" : "Perform the gesture from the video"); break;
                 case StudyPhase.Recall: phaseLabel.text = prefix + "Recall the gesture you learned"; break;
@@ -898,25 +914,36 @@ namespace MotionMind.Study
             if (!preparingVideo || Protocol?.IsTutorialTraining != true || fatalLoggingError) return;
             preparingVideo = false;
             tutorialSurface.gameObject.SetActive(true);
-            if (!Protocol.Paused) player.Play();
+            if (!Protocol.Paused && HeadsetReady) player.Play();
         }
         void OnVideoEnded(VideoPlayer player)
         {
-            if (Protocol?.IsTutorialTraining != true || Protocol.Paused || Protocol.TutorialShown || !tutorialSurface.gameObject.activeSelf) return;
+            if (Protocol?.IsTutorialTraining != true || !tutorialSurface.gameObject.activeSelf) return;
+            StopTutorial();
+            if (Protocol.Paused || !HeadsetReady) return;
             Act(() => {
-                Protocol.ConfirmTutorial();
-                Log.Append("tutorial_completed", Protocol, Now);
-                tutorialSurface.gameObject.SetActive(false);
+                if (!Protocol.TutorialShown) Protocol.ConfirmTutorial();
+                Log.Append(TutorialPlayed ? "tutorial_replay_completed" : "tutorial_completed", Protocol, Now);
+                TutorialPlayed = true;
                 RefreshLabels();
             });
         }
         void OnVideoError(VideoPlayer player, string message)
         {
+            if (!TutorialPlaying) return;
+            StopTutorial();
+            Act(() => {
+                Log.Append("tutorial_error", Protocol, Now, message);
+                Error = "Tutorial playback failed: " + message;
+                RefreshLabels();
+            });
+        }
+
+        void StopTutorial()
+        {
             preparingVideo = false;
-            player.Stop();
             tutorialSurface.gameObject.SetActive(false);
-            if (Log != null) Act(() => Log.Append("tutorial_error", Protocol, Now, message));
-            Error = "Tutorial playback failed: " + message;
+            video.Stop();
         }
 
         void RequireSession() { if (Protocol == null) throw new InvalidOperationException("Start a session first."); }

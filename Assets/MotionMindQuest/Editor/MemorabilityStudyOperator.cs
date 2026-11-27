@@ -578,8 +578,12 @@ namespace MotionMind.Editor
             if (protocol.Paused) next = "Resume the session.";
             else if (study.Recording.Active || study.Recording.Busy) next = "Watch the OBS recording status above.";
             else if (study.Recording.BlocksTrial) next = "Resolve the OBS recording state.";
-            else if (protocol.IsTutorialTraining) next = protocol.TutorialShown ? "Begin reinforcement when the participant is ready." :
-                study.TutorialPlaying ? "The participant is watching the assigned video in the headset." : "Play the assigned video in the headset.";
+            else if (protocol.IsTutorialTraining) {
+                if (study.TutorialPlaying) next = "The assigned video is playing or loading in the headset.";
+                else if (!protocol.TutorialShown) next = "Play the assigned video in the headset.";
+                else if (study.TutorialPlayed) next = "Replay if the participant missed the clip, or begin reinforcement when they are ready.";
+                else next = "Begin reinforcement when the participant is ready.";
+            }
             else if (protocol.CanRecordResponse && protocol.configuration.recordGestures && !study.CanChooseObjectResponse &&
                 !study.Recording.FootageVerified) next = "Finish the OBS footage check before the participant gestures.";
             else if (study.AutomaticGestureRecording && study.Recording.AwaitingAutomaticAttempt)
@@ -708,6 +712,8 @@ namespace MotionMind.Editor
                 (protocol.HasTrial ? "  •  Trial " + (protocol.TrialIndex + 1) + "/22" : ""), EditorStyles.largeLabel);
             if (protocol.Paused) EditorGUILayout.HelpBox("Session paused. Resume after the interruption is resolved.", MessageType.Warning);
             if (!study.HeadTracked) EditorGUILayout.HelpBox("Headset tracking unavailable. Participant actions are paused.", MessageType.Warning);
+            else if (!study.HeadsetHasInputFocus)
+                EditorGUILayout.HelpBox("Return to the study in the headset to continue.", MessageType.Warning);
             if (protocol.HasTrial) DrawNextStep(study);
             showSessionDetails = EditorGUILayout.Foldout(showSessionDetails, "Session details and files", true);
             if (showSessionDetails) {
@@ -726,10 +732,14 @@ namespace MotionMind.Editor
                 EditorGUILayout.LabelField("Trial / referent", (protocol.TrialIndex + 1) + " of 22 / " + protocol.ReferentId);
                 EditorGUILayout.HelpBox(StudyReferents.DisplayPrompt(protocol.ReferentId), MessageType.None);
                 if (protocol.IsTutorialTraining) {
-                    if (!protocol.TutorialShown && !study.TutorialPlaying) {
-                        using (new EditorGUI.DisabledScope(protocol.Paused || !study.HeadTracked)) {
-                            if (GUILayout.Button("Play assigned gesture tutorial")) study.PlayTutorial();
-                            if (protocol.configuration.pilot && GUILayout.Button("PILOT ONLY: use tutorial placeholder")) study.ConfirmPilotTutorial();
+                    if (!study.TutorialPlaying) {
+                        using (new EditorGUI.DisabledScope(protocol.Paused || !study.HeadsetReady)) {
+                            if (!protocol.TutorialShown || study.TutorialPlayed) {
+                                if (GUILayout.Button(study.TutorialPlayed ? "Replay gesture video" : "Play assigned gesture tutorial"))
+                                    study.PlayTutorial();
+                            }
+                            if (protocol.configuration.pilot && !protocol.TutorialShown && GUILayout.Button("PILOT ONLY: use tutorial placeholder"))
+                                study.ConfirmPilotTutorial();
                         }
                     }
                 } else {
@@ -752,7 +762,7 @@ namespace MotionMind.Editor
                     if (GUILayout.Button("Drawing complete → show recall instructions")) study.Next();
             }
             else if (protocol.Phase == StudyPhase.RecallInstructions || protocol.Phase == StudyPhase.BetweenBlocks) {
-                using (new EditorGUI.DisabledScope(protocol.Paused || !study.HeadTracked))
+                using (new EditorGUI.DisabledScope(protocol.Paused || !study.HeadsetReady))
                     if (GUILayout.Button(protocol.Phase == StudyPhase.RecallInstructions ? "Instructions read aloud / questions answered → begin recall" :
                         "Begin " + protocol.blocks[protocol.BlockIndex + 1].Label + " block")) study.Next();
             }
@@ -760,7 +770,8 @@ namespace MotionMind.Editor
                 EditorGUILayout.HelpBox("Session ended. Preserve the session folder and external recording. Code recall-coding.csv against each participant's learned/created gestures. Stop and restart Play for another participant.", MessageType.Info);
                 return;
             }
-            if (GUILayout.Button(protocol.Paused ? "Resume session" : "Pause session")) study.TogglePause();
+            using (new EditorGUI.DisabledScope(protocol.Paused && !study.HeadsetReady))
+                if (GUILayout.Button(protocol.Paused ? "Resume session" : "Pause session")) study.TogglePause();
             note = EditorGUILayout.TextField("Researcher note", note);
             if (GUILayout.Button("Record note / video synchronization marker")) { study.AddNote(note); note = ""; }
             if (GUILayout.Button("Abort session"))

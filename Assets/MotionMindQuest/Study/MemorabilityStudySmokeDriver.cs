@@ -98,6 +98,11 @@ namespace MotionMind.Study
                 instructionCanvas.transform.IsChildOf(stimulusAnchor), "Both instructions must use the room-fixed canvas.");
             var instructionPosition = instructionCanvas.transform.position;
             var instructionRotation = instructionCanvas.transform.rotation;
+            var tutorialCanvas = controller.tutorialSurface.GetComponentInParent<Canvas>(true);
+            Check(tutorialCanvas.renderMode == RenderMode.WorldSpace && tutorialCanvas.transform.IsChildOf(stimulusAnchor),
+                "The tutorial screen must share the room-fixed study anchor.");
+            var tutorialPosition = tutorialCanvas.transform.position;
+            var tutorialRotation = tutorialCanvas.transform.rotation;
             var camera = Camera.main.transform;
             var initialHeadPosition = camera.localPosition;
             var initialHeadRotation = camera.localRotation;
@@ -106,6 +111,8 @@ namespace MotionMind.Study
             Check(cube.transform.position == anchoredPosition, "Head translation must not drag the study objects.");
             Check(instructionCanvas.transform.position == instructionPosition && instructionCanvas.transform.rotation == instructionRotation,
                 "Moving or turning the headset must not move or turn the instructions.");
+            Check(tutorialCanvas.transform.position == tutorialPosition && tutorialCanvas.transform.rotation == tutorialRotation,
+                "Moving or turning the headset must not move or turn the tutorial screen.");
             camera.localPosition = initialHeadPosition;
             camera.localRotation = initialHeadRotation;
             var protocol = controller.Protocol;
@@ -123,9 +130,9 @@ namespace MotionMind.Study
                         Check(!controller.CanAdvanceTrial && !controller.CanManualRespond && !controller.Recording.AwaitingAutomaticAttempt,
                             "Video training must wait for playback without arming gesture capture.");
                         controller.ConfirmPilotTutorial();
-                        Check(controller.CanAdvanceTrial && !controller.ResponseRecorded && !controller.CanManualRespond &&
+                        Check(controller.CanAdvanceTrial && !controller.TutorialPlayed && !controller.ResponseRecorded && !controller.CanManualRespond &&
                             !controller.Recording.CanStart && !controller.Recording.AwaitingAutomaticAttempt,
-                            "A finished tutorial must enable reinforcement without a gesture, animation, or recording.");
+                            "A pilot placeholder must enable reinforcement without playback, a gesture, or a recording.");
                         controller.Next();
                         Check(controller.Error == null && protocol.Phase == StudyPhase.Reinforcement && protocol.ReferentId == referent &&
                             controller.CanManualRespond, "The participant must first perform the demonstrated gesture during reinforcement.");

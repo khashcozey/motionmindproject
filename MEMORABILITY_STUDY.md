@@ -38,12 +38,13 @@ scene is not used to judge or execute measured gestures.
   reinforcement. The same procedure applies in the matching LLM blocks.
 - After the 22 pairs, the participant takes a 300-second drawing break. A PC alarm
   signals when the operator can give the recall instructions and begin the 22 recall trials.
-  The six blocks total 88 tutorial viewings and 308 gesture response opportunities,
+  The six blocks have 88 assigned tutorial viewings and 308 gesture response opportunities,
   including 132 recall trials.
 - Separate researcher commands for response animation, no gesture attempt, and next cue.
 - Session-specific participant records, saved random orders, event timing, external
   recording references, notes/synchronization markers, and blank recall coding sheets.
-- Pause/resume and abort. Losing head tracking during a trial pauses the session.
+- Pause/resume and abort. Losing head tracking or headset input focus during a trial
+  pauses the session. Select **Resume session** after returning to the study.
   Drawing time is real elapsed time and continues during operator pauses.
 
 ## What is still needed before claiming a reproduction
@@ -115,9 +116,10 @@ with the study records because hashing the manifest does not hash the video byte
    including both hands. The study operator can start, stop, save, and retry recordings;
    see the Windows/Quest validation section below.
 7. With the participant wearing the headset and tracking active, begin the session.
-8. In ED/XD training, the assigned clip starts automatically in the headset. Ask
-   the participant to watch. When the clip finishes, choose **Begin reinforcement**.
-   The participant now performs the demonstrated gesture for the same command.
+8. In ED/XD training, the assigned clip starts automatically on a room-fixed screen.
+   If the participant missed it, choose **Replay gesture video** before beginning
+   reinforcement. When the participant is ready, choose **Begin reinforcement**.
+   The participant then performs the demonstrated gesture for the same command.
    For a pilot without working media, **PILOT ONLY: use tutorial placeholder**
    exercises this transition. In UD training, ask the participant to invent a
    gesture, record the creation outcome, choose the object response, and advance
@@ -134,6 +136,10 @@ with the study records because hashing the manifest does not hash the video byte
 12. Preserve the session folder and its matching external recording. Stop and restart
     Play for a new participant. Use a new session rather than attempting to resume a
     crashed run; interruption/abort events distinguish incomplete records.
+
+To turn off the Quest palm-pinch menu shortcut, turn off **Hand and Body Tracking**
+in **Settings → Hands & body** on the headset. With headset hand tracking off, use
+the manual OBS recording controls. [Meta Quest hand tracking settings](https://www.meta.com/help/quest/290147772643252/)
 
 **Tools → MotionMind → Run Direct Interaction** still launches the separate grabbing
 practice scene. Practice with fixed gestures before a measured session can prime a
@@ -180,8 +186,9 @@ under the same research directory. The default research directory is
 
 Match event markers to the external video using the session/recording reference and
 recorded synchronization notes. In ED/XD training, `tutorial_completed` in
-`events.csv` marks the end of the video. Gesture recording starts with reinforcement,
-which provides the participant's demonstrated baseline for coding recall. For UD,
+`events.csv` marks the first completed viewing. `tutorial_replay_requested` and
+`tutorial_replay_completed` record additional viewings. Gesture recording starts
+with reinforcement, which provides the participant's demonstrated baseline for coding recall. For UD,
 use the participant's own created gesture as the baseline.
 If a UD gesture changes during training, record a note identifying the replacement
 baseline in the video. Confirm the original rubric for strict and partial coding.
