@@ -19,6 +19,7 @@ namespace MotionMind.Editor
         {
             assertions = 0;
             CheckProtocol();
+            CheckSkipToRecall();
             CheckRecordsAndMaterials();
             CheckBundledTutorials();
             CheckRecordingStorage();
@@ -27,6 +28,39 @@ namespace MotionMind.Editor
             CheckMotionClips();
             CheckAssistanceGuards();
             Debug.Log("MOTIONMIND_MEMORABILITY_CHECKS_OK: " + assertions + " assertions across three- and six-block schedules.");
+        }
+
+        static void CheckSkipToRecall()
+        {
+            foreach (bool skipFromReinforcement in new[] { false, true }) {
+                var protocol = new MemorabilityProtocol(new StudyConfiguration { participantId = "Skip-check" });
+                for (int blockIndex = 0; blockIndex < protocol.blocks.Length; blockIndex++) {
+                    if (protocol.IsTutorialTraining) {
+                        protocol.ConfirmTutorial();
+                        protocol.AdvanceBoundary(0);
+                    } else protocol.CompleteResponse(0);
+                    if (!skipFromReinforcement) protocol.CompleteResponse(0);
+
+                    var expectedPhase = skipFromReinforcement ? StudyPhase.Reinforcement : StudyPhase.Training;
+                    Check(protocol.Phase == expectedPhase && protocol.CanSkipToRecall, "The skip must be available in training and reinforcement in every block.");
+                    protocol.SetPaused(true);
+                    Reject(protocol.SkipToRecall, "Pausing must prevent a skip.");
+                    protocol.SetPaused(false);
+                    int responsesBeforeSkip = protocol.Responses;
+                    protocol.SkipToRecall();
+                    Check(protocol.Phase == StudyPhase.Recall && protocol.BlockIndex == blockIndex && protocol.TrialIndex == 0 &&
+                        protocol.ReferentId == protocol.blocks[blockIndex].recallOrder[0] && !protocol.TutorialShown &&
+                        protocol.Responses == responsesBeforeSkip, "A skip must open the current block's first recall cue and preserve completed responses.");
+                    Reject(protocol.SkipToRecall, "The skip must be unavailable during recall.");
+
+                    foreach (int referent in protocol.blocks[blockIndex].recallOrder) {
+                        Check(protocol.ReferentId == referent, "Recall after a skip must follow the saved order.");
+                        protocol.CompleteResponse(0);
+                    }
+                    if (protocol.Phase == StudyPhase.BetweenBlocks) protocol.AdvanceBoundary(0);
+                }
+                Check(protocol.Phase == StudyPhase.Completed, "A session must finish after the last block's recall even after skips.");
+            }
         }
 
         static void CheckBundledTutorials()

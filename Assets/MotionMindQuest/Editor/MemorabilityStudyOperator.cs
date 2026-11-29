@@ -373,14 +373,14 @@ namespace MotionMind.Editor
             var recording = study.Recording;
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             EditorGUILayout.LabelField("Record gesture", EditorStyles.boldLabel);
-            if (study.Protocol.configuration.recordGestures)
+            if (study.Protocol.configuration.recordGestures && !study.RequiresManualGestureRecording)
                 using (new EditorGUI.DisabledScope(recording.Active || recording.Busy))
                     study.AutomaticGestureRecording = EditorGUILayout.ToggleLeft("Record automatically when hands move", study.AutomaticGestureRecording);
             string status = recording.RecordingStatus;
             if (!recording.BlocksTrial && study.Protocol.configuration.recordGestures && !study.ResponseRecorded &&
                 !recording.FootageVerified && recording.ConnectionStatus == "Connected")
                 status = "Complete the OBS footage check above";
-            else if (recording.CanStart && study.AutomaticGestureRecording && recording.AwaitingAutomaticAttempt)
+            else if (recording.CanStart && study.UseAutomaticGestureRecording && recording.AwaitingAutomaticAttempt)
                 status = study.GestureHandsTracked ? "Armed. Waiting for hand movement." : "Armed. Waiting for Quest hand tracking.";
             else if (recording.CanStart && status != "Recording Failed") status = "Ready to Record";
             EditorGUILayout.LabelField("Recording", status);
@@ -549,7 +549,9 @@ namespace MotionMind.Editor
                     EditorGUILayout.LabelField("AI feedback shown", study.LlmRecallCorrect.Value ? "Correct" : "Incorrect");
                 }
             }
-            if (protocol.Phase != StudyPhase.Recall || protocol.configuration.condition != "assisted" || study.ManualLlm.Skipped) {
+            bool showResponseControls = protocol.Phase != StudyPhase.Recall || !protocol.configuration.includeLlmBlocks ||
+                (study.CanChooseObjectResponse && !study.ResponseRecorded);
+            if (showResponseControls && (protocol.Phase != StudyPhase.Recall || protocol.configuration.condition != "assisted" || study.ManualLlm.Skipped)) {
                 if (study.ManualLlm.Skipped) EditorGUILayout.LabelField("After skipped assistance — choose the object response", EditorStyles.miniBoldLabel);
                 using (new EditorGUI.DisabledScope(!study.CanManualRespond || !study.CanExecuteObjectAction))
                     if (GUILayout.Button("Execute Requested Action")) study.ExecuteManualAction(protocol.ReferentId);
@@ -557,7 +559,7 @@ namespace MotionMind.Editor
                     if (GUILayout.Button("No Object Response")) study.NoObjectResponse();
             }
 
-            if (protocol.Phase == StudyPhase.Recall && protocol.configuration.condition != "assisted")
+            if (showResponseControls && protocol.Phase == StudyPhase.Recall && protocol.configuration.condition != "assisted")
             foreach (var category in new[] { "Movement", "Rotation", "Scaling", "Abstract Actions" }) {
                 EditorGUILayout.LabelField(category, EditorStyles.boldLabel);
                 int column = 0;
@@ -587,6 +589,7 @@ namespace MotionMind.Editor
             var protocol = study.Protocol;
             string next;
             if (protocol.Paused) next = "Resume the session.";
+            else if (study.RequiresManualGestureRecording && study.Recording.CanStop) next = "Select Stop & Save when the gesture is finished.";
             else if (study.Recording.Active || study.Recording.Busy) next = "Watch the OBS recording status above.";
             else if (study.Recording.BlocksTrial) next = "Resolve the OBS recording state.";
             else if (protocol.IsTutorialTraining) {
@@ -595,17 +598,17 @@ namespace MotionMind.Editor
                 else if (study.TutorialPlayed) next = "Replay if the participant missed the clip, or begin reinforcement when they are ready.";
                 else next = "Begin reinforcement when the participant is ready.";
             }
+            else if (study.NeedsLlmRecallFeedback) next = "Review the gesture in ChatGPT and show the AI result.";
             else if (protocol.CanRecordResponse && protocol.configuration.recordGestures && !study.CanChooseObjectResponse &&
                 !study.Recording.FootageVerified) next = "Finish the OBS footage check before the participant gestures.";
-            else if (study.AutomaticGestureRecording && study.Recording.AwaitingAutomaticAttempt)
+            else if (study.UseAutomaticGestureRecording && study.Recording.AwaitingAutomaticAttempt)
                 next = study.Recording.ConnectionStatus != "Connected" ? "Wait for Unity to connect to OBS." :
                     study.GestureHandsTracked ? "Have the participant perform the gesture. OBS saves after the hands settle." :
                     "Wait for Quest hand tracking or use the manual recording controls.";
             else if (protocol.Phase == StudyPhase.Recall && protocol.configuration.recordGestures &&
                 study.Recording.CurrentTrialSavedAttempts.Count == 0 && study.Evaluation == null)
-                next = "Record and save the gesture, then score human recall.";
+                next = "Select Start Recording before the gesture, then Stop & Save before scoring recall.";
             else if (study.Evaluation == null && protocol.Phase == StudyPhase.Recall) next = "Record the human recall evaluation.";
-            else if (study.NeedsLlmRecallFeedback) next = "Review the gesture in ChatGPT and show the AI result.";
             else if (protocol.Phase == StudyPhase.Recall && protocol.configuration.condition == "assisted" && !study.ManualLlm.Resolved) {
                 var manual = study.ManualLlm;
                 if (study.Recording.CurrentTrialSavedAttempts.Count == 0) next = "Save a valid gesture recording, or document why assistance is unavailable.";
@@ -766,6 +769,9 @@ namespace MotionMind.Editor
                 EditorGUILayout.Space();
                 using (new EditorGUI.DisabledScope(!study.CanAdvanceTrial || study.ManualLlm.BlocksAdvance))
                     if (GUILayout.Button(protocol.IsTutorialTraining ? "Begin reinforcement (Up arrow)" : "Next phase / cue (Up arrow)", GUILayout.Height(32))) study.Next();
+                if (protocol.CanSkipToRecall)
+                    using (new EditorGUI.DisabledScope(!study.CanSkipToRecall))
+                        if (GUILayout.Button("Skip to Test")) study.SkipToRecall();
             }
             else if (protocol.Phase == StudyPhase.Drawing) {
                 double remaining = protocol.DrawingRemaining(study.Now);
