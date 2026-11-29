@@ -123,11 +123,21 @@ with the study records because hashing the manifest does not hash the video byte
    For a pilot without working media, **PILOT ONLY: use tutorial placeholder**
    exercises this transition. In UD training, ask the participant to invent a
    gesture, record the creation outcome, choose the object response, and advance
-   to reinforcement.
+   to reinforcement. **Skip to Test** opens the current block’s first recall cue
+   directly from training or reinforcement and logs the skip in `events.csv`.
 9. During reinforcement, use **Gesture Performed** after the movement, then choose
-   the object response. During recall, record the evaluation first, including
-   **No Gesture** if applicable. Choose **Next phase / cue** after the response
-   and any animation have finished.
+   the object response. During recall in all six blocks, select **Start Recording**
+   before the gesture and **Stop & Save** afterward. **Correct** shows a large green
+   checkmark and starts the requested movement. In a regular block, **Incorrect**
+   shows a red X and lets you select **Next phase / cue** immediately. **Ambiguous**
+   and **No Gesture** also show the X and keep their own scores in the log.
+   In an LLM block, **Incorrect** also shows “AI is Analyzing the gesture you performed.”
+   below the X. Review the saved clip in ChatGPT and ask it
+   to choose one of the 22 gestures. Compare its answer with the cue and select
+   **AI Correct** or **AI Incorrect** to show the corresponding message in the
+   headset. **AI Correct** starts the requested movement. **AI Incorrect** lets
+   you select **Next phase / cue** immediately. After a movement, wait for the
+   animation to finish before advancing.
 10. After all training/reinforcement pairs, the participant removes the headset and
     draws their favourite animal. The operator sees the timer. The app prevents early
     entry into recall; it does not automatically begin trials when the alarm sounds.
@@ -160,7 +170,8 @@ The Memorability Study Operator runs six blocks per participant.
 
 Every block uses training, reinforcement, the drawing interval and recall. The seed
 sets separate learning and recall orders for each block. The LLM blocks follow the
-same researcher controls and save footage for manual LLM review.
+same human scoring controls and save footage for manual LLM review. The operator
+records the AI result before advancing from an incorrectly recalled gesture.
 
 The selected **Research Data Directory** contains a participant folder with `UD`, `XD`,
 `ED`, `UD-LLM`, `XD-LLM` and `ED-LLM` subfolders. Each block contains a folder per
@@ -177,7 +188,8 @@ under the same research directory. The default research directory is
   orders, recording reference, materials provenance/hash, versions, and adaptations.
 - `events.csv`: fixed 13-column UTF-8 CSV with UTC timestamps and unscaled elapsed time,
   phase, source, block, referent, trial index, event, and notes. Quoted commas/newlines
-  and computer locales do not change its column structure.
+  and computer locales do not change its column structure. `gesture_evaluated` records
+  the human score and `llm_recall_feedback` records whether ChatGPT matched the cue.
 - `materials-manifest.json`: an exact copy of the supplied manifest when one is used;
   its raw file SHA-256 matches the hash in session metadata. Retain the media separately.
 - `recordings.csv`: recording attempts and paths relative to the session directory.
@@ -209,7 +221,7 @@ Run these Unity batch entry points, with separate log files:
 - `MotionMind.Editor.MemorabilityStudySmokeTest.Run` with `-batchmode -nographics`
   and **without** `-quit`: the scene/controller runs a six-block pilot with
   88 tutorial placeholders and 308 gesture response opportunities,
-  checks create-object visibility and on-disk event counts, then exits. It disables
+  checks create-object visibility, recall feedback, and on-disk event counts, then exits. It disables
   headset startup for that test and restores the XR setting afterward.
 
 Automated test records are isolated under ignored `Library/MemorabilityChecks` and

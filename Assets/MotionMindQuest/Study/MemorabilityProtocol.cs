@@ -57,6 +57,8 @@ namespace MotionMind.Study
         public int TotalResponses => blocks.Sum(block => block.learningOrder.Length * (block.source == GestureSource.UD ? 2 : 1) + block.recallOrder.Length);
         public bool HasTrial => Phase == StudyPhase.Training || Phase == StudyPhase.Reinforcement || Phase == StudyPhase.Recall;
         public bool IsTutorialTraining => Phase == StudyPhase.Training && Source != GestureSource.UD;
+        public bool CanSkipToRecall => configuration.includeLlmBlocks && !Paused &&
+            (Phase == StudyPhase.Training || Phase == StudyPhase.Reinforcement);
         public int ReferentId => !HasTrial ? 0 : (Phase == StudyPhase.Recall ? blocks[BlockIndex].recallOrder : blocks[BlockIndex].learningOrder)[TrialIndex];
 
         public MemorabilityProtocol(StudyConfiguration config)
@@ -155,6 +157,14 @@ namespace MotionMind.Study
 
         public double DrawingRemaining(double now) => Phase == StudyPhase.Drawing
             ? Math.Max(0, configuration.drawingSeconds - (now - DrawingStartedAt)) : 0;
+
+        public void SkipToRecall()
+        {
+            if (!CanSkipToRecall) throw new InvalidOperationException("Skip to test is available during training and reinforcement in the six-block study.");
+            TrialIndex = 0;
+            TutorialShown = false;
+            Phase = StudyPhase.Recall;
+        }
 
         public void AdvanceBoundary(double now)
         {
