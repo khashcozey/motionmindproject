@@ -96,6 +96,11 @@ namespace MotionMind.Study
             var instructionCanvas = controller.promptLabel.canvas;
             Check(instructionCanvas.renderMode == RenderMode.WorldSpace && controller.phaseLabel.canvas == instructionCanvas &&
                 instructionCanvas.transform.IsChildOf(stimulusAnchor), "Both instructions must use the room-fixed canvas.");
+            var feedback = instructionCanvas.transform.Find("Recall feedback");
+            Check(feedback != null, "The room-fixed participant display must include recall feedback.");
+            var checkmark = feedback.Find("Correct checkmark").gameObject;
+            var cross = feedback.Find("Incorrect X").gameObject;
+            var aiMessage = feedback.Find("AI recall result").GetComponent<UnityEngine.UI.Text>();
             var instructionPosition = instructionCanvas.transform.position;
             var instructionRotation = instructionCanvas.transform.rotation;
             var tutorialCanvas = controller.tutorialSurface.GetComponentInParent<Canvas>(true);
@@ -118,6 +123,7 @@ namespace MotionMind.Study
             var protocol = controller.Protocol;
             int count = 0;
             int specialRecall = 0;
+            int llmIncorrectTrials = 0;
             bool checkedUdCreation = false;
             while (protocol.Phase != StudyPhase.Completed) {
                 if (protocol.HasTrial) {
@@ -125,6 +131,8 @@ namespace MotionMind.Study
                     Check(Mathf.Abs(cube.transform.localScale.x - expectedStartScale) < 0.001f,
                         "New cues must begin at their assigned scale, with enlargement only for solo shrink.");
                     Check(controller.promptLabel.text == StudyReferents.DisplayPrompt(protocol.ReferentId), "Participant prompt must match the live protocol referent.");
+                    Check(!feedback.gameObject.activeSelf && controller.promptLabel.enabled && !controller.CanShowLlmRecallFeedback,
+                        "Each cue must start with fresh instructions and no available AI result.");
                     if (protocol.IsTutorialTraining) {
                         int referent = protocol.ReferentId;
                         Check(!controller.CanAdvanceTrial && !controller.CanManualRespond && !controller.Recording.AwaitingAutomaticAttempt,
@@ -161,18 +169,47 @@ namespace MotionMind.Study
                         if (specialRecall == 0) {
                             int alternative = protocol.ReferentId == 22 ? 1 : protocol.ReferentId + 1;
                             controller.RecordEvaluation(GestureEvaluation.Incorrect);
-                            Check(!controller.ResponseRecorded, "Evaluation must not execute or finish the trial.");
+                            Check(feedback.gameObject.activeSelf && cross.activeSelf && !checkmark.activeSelf &&
+                                !aiMessage.gameObject.activeSelf && !controller.CanShowLlmRecallFeedback && !controller.ResponseRecorded,
+                                "Incorrect regular recall must show only the X and keep the object response independent.");
                             controller.ExecuteManualAction(alternative);
                             Check(controller.ExecutedIntentId == alternative && controller.ExecutedIntentId != protocol.ReferentId,
                                 "An incorrect gesture can execute an alternative referent.");
                         } else {
                             controller.RecordEvaluation(GestureEvaluation.NoGesture);
                             controller.NoObjectResponse();
-                            Check(controller.ExecutedIntentId == 0 && controller.CanAdvanceTrial,
-                                "No gesture can be logged without animation.");
+                            Check(controller.ExecutedIntentId == 0 && controller.CanAdvanceTrial && cross.activeInHierarchy,
+                                "No gesture must show the X and can advance without animation.");
                         }
                         specialRecall++;
-                    } else controller.RecordResponse(true);
+                    } else if (protocol.Phase == StudyPhase.Recall && protocol.blocks[protocol.BlockIndex].forLlm && llmIncorrectTrials < 2) {
+                        controller.RecordEvaluation(GestureEvaluation.Incorrect);
+                        Check(cross.activeInHierarchy && !controller.promptLabel.enabled && controller.CanShowLlmRecallFeedback,
+                            "An incorrect LLM recall must show the human feedback first and enable the AI buttons.");
+                        bool aiCorrect = llmIncorrectTrials++ == 0;
+                        if (aiCorrect) {
+                            controller.NoObjectResponse();
+                            Check(!controller.CanAdvanceTrial, "An incorrect LLM recall must wait for feedback even when the object response is complete.");
+                            controller.TogglePause();
+                            Check(!feedback.gameObject.activeSelf && !controller.CanShowLlmRecallFeedback,
+                                "Pausing must hide feedback and disable the AI controls.");
+                            controller.TogglePause();
+                            Check(cross.activeInHierarchy && controller.CanShowLlmRecallFeedback,
+                                "Resuming must restore the pending feedback.");
+                        }
+                        controller.ShowLlmRecallFeedback(aiCorrect);
+                        Check(aiMessage.gameObject.activeInHierarchy && !cross.activeSelf && !checkmark.activeSelf &&
+                            !controller.CanShowLlmRecallFeedback && aiMessage.text == (aiCorrect ?
+                            "AI detected the correct gesture! Good work!" : "AI did not detect the correct gesture!") &&
+                            (aiCorrect ? aiMessage.color.g > aiMessage.color.r : aiMessage.color.r > aiMessage.color.g),
+                            "The AI result must replace the X with the matching message and color once per trial.");
+                        if (!aiCorrect) controller.ExecuteManualAction(protocol.ReferentId);
+                    } else {
+                        controller.RecordResponse(true);
+                        if (protocol.Phase == StudyPhase.Recall)
+                            Check(checkmark.activeInHierarchy && !cross.activeSelf && !aiMessage.gameObject.activeSelf &&
+                                !controller.NeedsLlmRecallFeedback, "Correct recall must show only the checkmark in all blocks.");
+                    }
                     Check(controller.ResponseRecorded && controller.Error == null, "A gesture response must record successfully before advancing.");
                     Check(!controller.CanManualRespond, "A completed response must block a second action or evaluation.");
                     if (controller.ExecutedIntentId != 0)
@@ -194,7 +231,10 @@ namespace MotionMind.Study
             Check(count == 308 && protocol.Responses == 308, "The six blocks must complete all 308 gesture response opportunities.");
             Check(checkedUdCreation, "UD creation path must be exercised.");
             var events = File.ReadAllLines(Path.Combine(controller.Log.directory, "events.csv"));
-            Check(events.Count(line => line.Contains("\"response_performed\"")) == 307, "Performed response markers must reach disk for animated responses.");
+            Check(events.Count(line => line.Contains("\"response_performed\"")) == 306, "Performed response markers must reach disk for animated responses.");
+            Check(events.Count(line => line.Contains("\"llm_recall_feedback\",\"Correct\"")) == 1 &&
+                events.Count(line => line.Contains("\"llm_recall_feedback\",\"Incorrect\"")) == 1,
+                "Both manual AI feedback outcomes must reach the session log.");
             var woz = File.ReadAllLines(Path.Combine(controller.Log.directory, "woz-events.csv"));
             Check(!woz.Any(line => line.Contains("\"ED\",\"Training\"") || line.Contains("\"XD\",\"Training\"")),
                 "ED/XD video viewings must not produce gesture or object-response records.");

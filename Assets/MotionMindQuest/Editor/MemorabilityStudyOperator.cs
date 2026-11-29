@@ -537,6 +537,17 @@ namespace MotionMind.Editor
                     if (GUILayout.Button("No Gesture")) study.RecordEvaluation(GestureEvaluation.NoGesture);
                     EditorGUILayout.EndHorizontal();
                 }
+                if (study.NeedsLlmRecallFeedback) {
+                    EditorGUILayout.HelpBox("Review the saved clip in ChatGPT. Ask it to pick one of the 22 gestures, then compare its answer with the requested action.", MessageType.Info);
+                    using (new EditorGUI.DisabledScope(!study.CanShowLlmRecallFeedback)) {
+                        EditorGUILayout.BeginHorizontal();
+                        if (GUILayout.Button("AI Correct")) study.ShowLlmRecallFeedback(true);
+                        if (GUILayout.Button("AI Incorrect")) study.ShowLlmRecallFeedback(false);
+                        EditorGUILayout.EndHorizontal();
+                    }
+                } else if (study.LlmRecallCorrect.HasValue) {
+                    EditorGUILayout.LabelField("AI feedback shown", study.LlmRecallCorrect.Value ? "Correct" : "Incorrect");
+                }
             }
             if (protocol.Phase != StudyPhase.Recall || protocol.configuration.condition != "assisted" || study.ManualLlm.Skipped) {
                 if (study.ManualLlm.Skipped) EditorGUILayout.LabelField("After skipped assistance — choose the object response", EditorStyles.miniBoldLabel);
@@ -594,6 +605,7 @@ namespace MotionMind.Editor
                 study.Recording.CurrentTrialSavedAttempts.Count == 0 && study.Evaluation == null)
                 next = "Record and save the gesture, then score human recall.";
             else if (study.Evaluation == null && protocol.Phase == StudyPhase.Recall) next = "Record the human recall evaluation.";
+            else if (study.NeedsLlmRecallFeedback) next = "Review the gesture in ChatGPT and show the AI result.";
             else if (protocol.Phase == StudyPhase.Recall && protocol.configuration.condition == "assisted" && !study.ManualLlm.Resolved) {
                 var manual = study.ManualLlm;
                 if (study.Recording.CurrentTrialSavedAttempts.Count == 0) next = "Save a valid gesture recording, or document why assistance is unavailable.";
@@ -612,7 +624,7 @@ namespace MotionMind.Editor
 
         void Draw()
         {
-            EditorGUILayout.HelpBox("Six gesture blocks. The researcher triggers object responses and reviews LLM block videos separately.", MessageType.Info);
+            EditorGUILayout.HelpBox("Score recall and trigger object responses here. For incorrect recalls in LLM blocks, review the clip in ChatGPT and enter the AI result here.", MessageType.Info);
             var study = UnityEngine.Object.FindObjectOfType<MemorabilityStudyController>();
             if (!EditorApplication.isPlaying) {
                 EditorGUILayout.HelpBox("Use Run Memorability Study, then enter the session details here. This does not start a participant record automatically.", MessageType.Info);

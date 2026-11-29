@@ -25,6 +25,11 @@ namespace MotionMind.Study
         public bool GestureHandsTracked { get; private set; }
         public ManualLlmAssistance ManualLlm { get; private set; }
         public GestureEvaluation? Evaluation { get; private set; }
+        public bool? LlmRecallCorrect { get; private set; }
+        public bool NeedsLlmRecallFeedback => Protocol?.Phase == StudyPhase.Recall &&
+            Protocol.blocks[Protocol.BlockIndex].forLlm && Evaluation == GestureEvaluation.Incorrect && !LlmRecallCorrect.HasValue;
+        public bool CanShowLlmRecallFeedback => NeedsLlmRecallFeedback && Protocol.CanRecordResponse &&
+            HeadsetReady && !Recording.BlocksTrial;
         public bool GestureCreated { get; private set; }
         public bool NoGestureCreated { get; private set; }
         public bool GesturePerformed { get; private set; }
@@ -37,7 +42,7 @@ namespace MotionMind.Study
         public int ExecutedIntentId { get; private set; }
         public bool AnimationPending { get; private set; }
         public bool CanResetObjects => Protocol != null && Protocol.HasTrial && !Protocol.Paused && AnimationPending && AnimationFinished && !Recording.BlocksTrial;
-        public bool CanAdvanceTrial => Protocol != null && Protocol.HasTrial && !Protocol.Paused && !Recording.BlocksTrial && HeadsetReady &&
+        public bool CanAdvanceTrial => Protocol != null && Protocol.HasTrial && !Protocol.Paused && !Recording.BlocksTrial && HeadsetReady && !NeedsLlmRecallFeedback &&
             (Protocol.IsTutorialTraining ? Protocol.TutorialShown && !TutorialPlaying : ResponseRecorded && AnimationFinished);
         public bool CanManualRespond => Protocol != null && Protocol.CanRecordResponse && !ResponseRecorded && !PredictedApplied && !AnimationPending && !Recording.BlocksTrial && HeadsetReady &&
             !(Protocol.configuration.condition == "assisted" && Protocol.Phase == StudyPhase.Recall && UnaidedObservation == null) &&
@@ -74,6 +79,11 @@ namespace MotionMind.Study
 
         GestureMaterials materials;
         Transform worldStimuli;
+        RectTransform recallFeedbackPanel;
+        GameObject recallCheckmark, recallCross;
+        Text recallAiMessage;
+        static readonly Color RecallGreen = new Color32(90, 242, 128, 255);
+        static readonly Color RecallRed = new Color32(255, 88, 88, 255);
         Vector3 initialCubePosition, initialSpherePosition;
         Quaternion initialCubeRotation, initialSphereRotation;
         Vector3 initialCubeScale, initialSphereScale;
@@ -364,6 +374,54 @@ namespace MotionMind.Study
 
             PlaceInstructionLabel(phaseLabel, panel, 45, 52, 40);
             PlaceInstructionLabel(promptLabel, panel, -64, 150, 34);
+            if (Protocol.configuration.includeLlmBlocks) CreateRecallFeedback(panel);
+        }
+
+        void CreateRecallFeedback(RectTransform instructions)
+        {
+            var background = new GameObject("Recall feedback", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+            recallFeedbackPanel = background.rectTransform;
+            recallFeedbackPanel.SetParent(instructions, false);
+            recallFeedbackPanel.anchorMin = recallFeedbackPanel.anchorMax = new Vector2(0.5f, 0.5f);
+            recallFeedbackPanel.anchoredPosition = Vector2.zero;
+            recallFeedbackPanel.sizeDelta = new Vector2(840, 230);
+            background.color = new Color32(14, 20, 28, 255);
+            background.raycastTarget = false;
+
+            recallCheckmark = new GameObject("Correct checkmark", typeof(RectTransform));
+            recallCheckmark.transform.SetParent(recallFeedbackPanel, false);
+            // Two overlapping strokes keep the symbol independent of the scene's font.
+            AddRecallStroke(recallCheckmark.transform, new Vector2(-48, -20), 70, -45, RecallGreen);
+            AddRecallStroke(recallCheckmark.transform, new Vector2(28, 6), 146, 45, RecallGreen);
+
+            recallCross = new GameObject("Incorrect X", typeof(RectTransform));
+            recallCross.transform.SetParent(recallFeedbackPanel, false);
+            AddRecallStroke(recallCross.transform, Vector2.zero, 170, 45, RecallRed);
+            AddRecallStroke(recallCross.transform, Vector2.zero, 170, -45, RecallRed);
+
+            recallAiMessage = new GameObject("AI recall result", typeof(RectTransform), typeof(Text)).GetComponent<Text>();
+            recallAiMessage.rectTransform.SetParent(recallFeedbackPanel, false);
+            recallAiMessage.rectTransform.sizeDelta = new Vector2(790, 200);
+            recallAiMessage.font = promptLabel.font;
+            recallAiMessage.fontSize = 64;
+            recallAiMessage.fontStyle = FontStyle.Bold;
+            recallAiMessage.alignment = TextAnchor.MiddleCenter;
+            recallAiMessage.resizeTextForBestFit = true;
+            recallAiMessage.resizeTextMinSize = 42;
+            recallAiMessage.resizeTextMaxSize = 64;
+            recallAiMessage.raycastTarget = false;
+            recallFeedbackPanel.gameObject.SetActive(false);
+        }
+
+        static void AddRecallStroke(Transform symbol, Vector2 position, float length, float rotation, Color color)
+        {
+            var image = new GameObject("Stroke", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+            image.rectTransform.SetParent(symbol, false);
+            image.rectTransform.anchoredPosition = position;
+            image.rectTransform.sizeDelta = new Vector2(length, 24);
+            image.rectTransform.localRotation = Quaternion.Euler(0, 0, rotation);
+            image.color = color;
+            image.raycastTarget = false;
         }
 
         static void PlaceInstructionLabel(Text label, RectTransform panel, float y, float height, int fontSize)
@@ -437,6 +495,19 @@ namespace MotionMind.Study
                 Evaluation = evaluation;
                 Log.Append("gesture_evaluated", Protocol, Now, evaluation.ToString());
                 Log.AppendWoZ("gesture_evaluated", Protocol, Now, evaluation, 0);
+                if (Protocol.configuration.includeLlmBlocks) RefreshLabels();
+            });
+        }
+
+        public void ShowLlmRecallFeedback(bool correct)
+        {
+            Act(() => {
+                RequireSession();
+                if (!CanShowLlmRecallFeedback)
+                    throw new InvalidOperationException("Show the AI result after an incorrect recall in an LLM block.");
+                Log.Append("llm_recall_feedback", Protocol, Now, correct ? "Correct" : "Incorrect");
+                LlmRecallCorrect = correct;
+                RefreshLabels();
             });
         }
 
@@ -771,6 +842,7 @@ namespace MotionMind.Study
                     Protocol.AdvanceBoundary(Now);
                 }
                 else if (Protocol.HasTrial) {
+                    if (NeedsLlmRecallFeedback) throw new InvalidOperationException("Show the AI result before advancing.");
                     if (!CanAdvanceTrial || ManualLlm.BlocksAdvance) throw new InvalidOperationException("Complete or explicitly skip manual LLM assistance and wait for the object response before advancing.");
                     ManualLlm.TrialCompleted();
                     ManualLlm.Hide();
@@ -837,6 +909,7 @@ namespace MotionMind.Study
             CancelAi();
             ResponseRecorded = false;
             Evaluation = null;
+            LlmRecallCorrect = null;
             GestureCreated = NoGestureCreated = GesturePerformed = false;
             ExecutedIntentId = 0;
             AnimationPending = false;
@@ -885,6 +958,7 @@ namespace MotionMind.Study
 
         void RefreshLabels()
         {
+            RefreshRecallFeedback();
             string prefix = Protocol.configuration.pilot ? "PILOT — " : "";
             if (Protocol.Paused) { phaseLabel.text = prefix + "Paused"; promptLabel.text = "Please wait for the researcher."; return; }
             switch (Protocol.Phase) {
@@ -907,6 +981,25 @@ namespace MotionMind.Study
                 default: phaseLabel.text = prefix + "Session stopped"; promptLabel.text = "Please wait for the researcher."; return;
             }
             promptLabel.text = StudyReferents.DisplayPrompt(Protocol.ReferentId);
+        }
+
+        void RefreshRecallFeedback()
+        {
+            if (recallFeedbackPanel == null) return;
+            bool visible = !fatalLoggingError && !Protocol.Paused && Protocol.Phase == StudyPhase.Recall && Evaluation.HasValue;
+            recallFeedbackPanel.gameObject.SetActive(visible);
+            phaseLabel.enabled = promptLabel.enabled = !visible;
+            if (!visible) return;
+
+            bool showAi = LlmRecallCorrect.HasValue;
+            recallCheckmark.SetActive(!showAi && Evaluation == GestureEvaluation.Correct);
+            recallCross.SetActive(!showAi && Evaluation != GestureEvaluation.Correct);
+            recallAiMessage.gameObject.SetActive(showAi);
+            if (showAi) {
+                bool correct = LlmRecallCorrect.Value;
+                recallAiMessage.color = correct ? RecallGreen : RecallRed;
+                recallAiMessage.text = correct ? "AI detected the correct gesture! Good work!" : "AI did not detect the correct gesture!";
+            }
         }
 
         void OnVideoPrepared(VideoPlayer player)
@@ -957,6 +1050,7 @@ namespace MotionMind.Study
                     fatalLoggingError = true;
                     Error = "DATA LOGGING STOPPED: " + Error + ". End this run and recover storage before starting another session.";
                     video?.Pause();
+                    RefreshRecallFeedback();
                     phaseLabel.text = "Session stopped";
                     promptLabel.text = "Please wait for the researcher.";
                 }
