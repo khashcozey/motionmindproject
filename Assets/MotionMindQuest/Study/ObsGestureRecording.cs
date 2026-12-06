@@ -39,8 +39,36 @@ namespace MotionMind.Study
             return root;
         }
 
-        public static string GestureDirectory(string participantDirectory, BlockSchedule block, int referentId) =>
-            Path.Combine(participantDirectory, block.Label, StudyReferents.DisplayPrompt(referentId));
+        public static string GestureDirectory(string participantDirectory, BlockSchedule block, int referentId)
+        {
+            if (block?.learningOrder == null) throw new ArgumentException("A block learning order is required.", nameof(block));
+            int position = Array.IndexOf(block.learningOrder, referentId);
+            if (position < 0) throw new ArgumentOutOfRangeException(nameof(referentId), "The gesture is not in this block's learning order.");
+            return Path.Combine(participantDirectory, block.Label,
+                (position + 1).ToString("D2") + " - " + StudyReferents.DisplayPrompt(referentId));
+        }
+
+        public static void PrepareGestureDirectories(string participantDirectory, BlockSchedule[] blocks)
+        {
+            if (blocks == null) throw new ArgumentNullException(nameof(blocks));
+            foreach (var block in blocks) {
+                string blockDirectory = Path.Combine(participantDirectory, block.Label);
+                var expected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (int referentId in block.learningOrder)
+                    expected.Add(Path.GetFileName(GestureDirectory(participantDirectory, block, referentId)));
+                if (expected.Count != StudyReferents.Prompts.Length)
+                    throw new InvalidOperationException("Each block must contain 22 distinct gestures.");
+                if (Directory.Exists(blockDirectory))
+                    foreach (string existing in Directory.GetDirectories(blockDirectory))
+                        if (!expected.Contains(Path.GetFileName(existing)))
+                            throw new InvalidOperationException("Participant " + Path.GetFileName(participantDirectory) +
+                                " already has a different gesture order or folder layout in " + block.Label +
+                                ". Preserve the existing recordings and use a new participant ID for this session.");
+            }
+            foreach (var block in blocks)
+                foreach (int referentId in block.learningOrder)
+                    Directory.CreateDirectory(GestureDirectory(participantDirectory, block, referentId));
+        }
 
         public static string Destination(string sessionDirectory, GestureRecordingRecord record, string original,
             string participantDirectory = null, BlockSchedule block = null)

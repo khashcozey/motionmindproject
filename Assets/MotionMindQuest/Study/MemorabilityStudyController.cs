@@ -293,9 +293,7 @@ namespace MotionMind.Study
                 if (protocol.configuration.includeLlmBlocks) {
                     participantRecordings = Path.Combine(researchRoot, participantFolder);
                     outputRoot = Path.Combine(researchRoot, "Study Sessions", participantFolder);
-                    foreach (var block in protocol.blocks)
-                        for (int referent = 1; referent <= StudyReferents.Prompts.Length; referent++)
-                            Directory.CreateDirectory(ResearchStorage.GestureDirectory(participantRecordings, block, referent));
+                    ResearchStorage.PrepareGestureDirectories(participantRecordings, protocol.blocks);
                 } else {
                     outputRoot = SessionOutputRoot ?? Path.Combine(researchRoot, participantFolder,
                         configuration.condition == "assisted" ? "LLM_Assisted" : "Baseline");

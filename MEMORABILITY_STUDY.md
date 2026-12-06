@@ -174,9 +174,15 @@ same human scoring controls and save footage for manual LLM review. The operator
 records the AI result before advancing from an incorrectly recalled gesture.
 
 The selected **Research Data Directory** contains a participant folder with `UD`, `XD`,
-`ED`, `UD-LLM`, `XD-LLM` and `ED-LLM` subfolders. Each block contains a folder per
-gesture named using the cue shown in Unity. For example,
-`p002/UD-LLM/Roll yellow cube clockwise/` holds clips from each phase and any retries.
+`ED`, `UD-LLM`, `XD-LLM` and `ED-LLM` subfolders. Each block contains 22 gesture
+folders numbered `01`–`22` in that block's learning order, followed by the cue shown
+in Unity. For example, if the seventh gesture learned in an `UD-LLM` block is Roll
+yellow cube clockwise, `p002/UD-LLM/07 - Roll yellow cube clockwise/` holds its
+training, reinforcement, and recall clips and any retries. Recall uses a separately
+shuffled order, but its clips go into the matching numbered learning folder.
+Reusing a participant ID with a different learning order or an older unnumbered
+layout is rejected to avoid mixing recordings; preserve the existing data and use
+a new participant ID.
 Use **Open Gesture Folder** for the current cue or **Open participant recordings**
 under **Session details and files**. Unity saves the clips locally for manual upload.
 

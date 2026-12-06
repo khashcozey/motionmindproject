@@ -112,10 +112,16 @@ namespace MotionMind.Editor
                 ResearchStorage.Destination(session, record, original)), "Missing OBS output must not be marked saved.");
 
             string participant = Path.Combine(root, "P001");
-            var llmBlock = new BlockSchedule { source = GestureSource.UD, forLlm = true };
+            var llmBlock = new BlockSchedule { source = GestureSource.UD, forLlm = true,
+                learningOrder = Enumerable.Range(1, 22).Where(id => id != 18).Prepend(18).ToArray() };
+            ResearchStorage.PrepareGestureDirectories(participant, new[] { llmBlock });
+            Check(Directory.GetDirectories(Path.Combine(participant, "UD-LLM")).Length == 22 &&
+                Directory.Exists(Path.Combine(participant, "UD-LLM", "01 - " + StudyReferents.DisplayPrompt(18))) &&
+                Directory.Exists(Path.Combine(participant, "UD-LLM", "02 - " + StudyReferents.DisplayPrompt(1))),
+                "Gesture folders must be numbered by the block learning order.");
             record.attemptId = Guid.NewGuid().ToString("N");
             string llmClip = ResearchStorage.Destination(session, record, original, participant, llmBlock);
-            string gestureFolder = Path.Combine(participant, "UD-LLM", StudyReferents.DisplayPrompt(18));
+            string gestureFolder = Path.Combine(participant, "UD-LLM", "01 - " + StudyReferents.DisplayPrompt(18));
             Check(Path.GetDirectoryName(llmClip) == gestureFolder, "LLM video must be filed under its participant, block and gesture name.");
             Check(Path.GetFullPath(Path.Combine(session, Path.GetRelativePath(session, llmClip))) == llmClip,
                 "The session-relative recording path must resolve to the participant video.");
@@ -127,6 +133,10 @@ namespace MotionMind.Editor
             record.attemptId = Guid.NewGuid().ToString("N");
             Check(ResearchStorage.Destination(session, record, original, participant, llmBlock) != llmClip,
                 "A later session can reuse participant, block and trial identifiers without overwriting recordings.");
+            var changedOrder = new BlockSchedule { source = GestureSource.UD, forLlm = true,
+                learningOrder = Enumerable.Range(1, 22).ToArray() };
+            Reject(() => ResearchStorage.PrepareGestureDirectories(participant, new[] { changedOrder }),
+                "A repeated participant ID with a different gesture order must not mix folders.");
         }
 
         static void CheckManualVideoPreparation()
