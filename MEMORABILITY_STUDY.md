@@ -125,8 +125,12 @@ with the study records because hashing the manifest does not hash the video byte
    gesture, record the creation outcome, choose the object response, and advance
    to reinforcement. **Skip to Test** opens the current block’s first recall cue
    directly from training or reinforcement and logs the skip in `events.csv`.
-9. During reinforcement, use **Gesture Performed** after the movement, then choose
-   the object response. During recall in all six blocks, select **Start Recording**
+9. Entering reinforcement requests an OBS recording automatically when OBS and the
+   footage check are ready. After the participant finishes the gesture, select
+   **Stop & Save**, then **Gesture Performed** and the object response. If OBS was
+   not ready when reinforcement began, select **Start Recording** before the
+   participant moves. Reinforcement recordings do not stop after a quiet interval.
+   During recall in all six blocks, select **Start Recording**
    before the gesture and **Stop & Save** afterward. **Correct** shows a large green
    checkmark and starts the requested movement. In a regular block, **Incorrect**
    shows a red X and lets you select **Next phase / cue** immediately. **Ambiguous**
@@ -288,8 +292,8 @@ Meta references: [Unity camera setup](https://developers.meta.com/vr/documentati
 ### OBS pilot checks
 
 - With OBS closed, confirm **OBS Not Running**. Start OBS with its WebSocket server disabled and check the port/server guidance. Enable the server and verify automatic connection. Check that a wrong password gives **Authentication Failed** and pauses retries. Save the correct password, restart Unity, and check auto-connect. Clear the saved password and check that the next connection requires it.
-- Start a recording directly from OBS. Verify Unity cannot stop it. Stop it in OBS, then advance a pilot session to a reinforcement trial. Leave **Record automatically when hands move** enabled. Set down the controllers and wait for **Armed. Waiting for hand movement.** Perform one gesture and hold still. Unity requests the OBS start when it detects tracked hand motion and stops and saves after about 1.25 seconds without detected motion. Verify that playback includes the start and end, and that the filename and `recordings.csv` match the trial and attempt. Check short, slow, finger-only and two-handed gestures. OBS startup takes time, so use manual start before a gesture if timing checks show its first frames are missing.
-- Verify that still hands leave OBS idle, a completed recording does not restart on the same trial, and a new trial or **Record Another Attempt** re-arms capture. To test manual capture, turn automatic recording off and use **F11** to start and **F12** to stop and save with the operator window focused. Customized shortcuts are shown on the buttons.
+- Start a recording directly from OBS. Verify Unity cannot stop it, then stop it in OBS. Advance a pilot session to reinforcement and confirm that Unity requests a new recording as soon as reinforcement begins. Wait at least five seconds without moving; the recording should remain active. Perform short, slow, finger-only and two-handed gestures, then select **Stop & Save**. Verify that playback includes the start and end, and that the filename and `recordings.csv` match the trial and attempt. If OBS was not ready when reinforcement began, use **Start Recording** before the gesture.
+- Verify that a completed recording does not restart on the same trial, and **Record Another Attempt** allows another clip. To test manual capture, use **F11** to start and **F12** to stop and save with the operator window focused. Customized shortcuts are shown on the buttons. Motion-triggered start and quiet-time stop remain available for UD gesture creation during training.
 - Interrupt the WebSocket mid-take and restore it. Confirm Unity reconnects, keeps the trial blocked, and preserves the attempt. If an active output cannot be attributed to the study, inspect it in OBS and stop it there if appropriate. Check the original OBS output, then flag the attempt or record another. An interrupted attempt with no verified copy must never appear saved.
 - Verify that Unity remains interactive during retries and saves and that Quest tracking remains responsive. Switch the OBS program scene and check that Unity asks for a new footage review.
 
