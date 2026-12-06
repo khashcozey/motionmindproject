@@ -49,7 +49,8 @@ namespace MotionMind.Study
             var controller = FindObjectOfType<MemorabilityStudyController>();
             Check(controller != null, "New study controller must start in Play mode.");
             controller.requiresHeadset = false;
-            controller.SessionOutputRoot = Path.Combine(Path.GetDirectoryName(Application.dataPath), "Library", "MemorabilityPlayChecks");
+            controller.SessionOutputRoot = Path.Combine(Path.GetDirectoryName(Application.dataPath), "Library", "MemorabilityPlayChecks",
+                Guid.NewGuid().ToString("N"));
             controller.Begin(new StudyConfiguration { participantId = "AUTOMATED_PILOT", pairId = "AUTOMATED_PAIR",
                 runId = "AUTOMATED_RUN", seed = 17, pilot = true, drawingSeconds = 0 });
             Check(controller.Protocol != null && controller.Error == null, "Automated pilot must start and create its isolated records.");
@@ -59,6 +60,14 @@ namespace MotionMind.Study
                 "Starting a session must create the six participant block folders.");
             Check(Directory.GetDirectories(participantDirectory).All(block => Directory.GetDirectories(block).Length == 22),
                 "Each participant block must contain all 22 named gesture folders.");
+            foreach (var block in controller.Protocol.blocks) {
+                for (int position = 0; position < block.learningOrder.Length; position++) {
+                    int referentId = block.learningOrder[position];
+                    string folder = ResearchStorage.GestureDirectory(participantDirectory, block, referentId);
+                    Check(Path.GetFileName(folder) == (position + 1).ToString("D2") + " - " + StudyReferents.DisplayPrompt(referentId)
+                        && Directory.Exists(folder), "Each block folder must follow its own learning order.");
+                }
+            }
             var stimulusAnchor = controller.cube.transform.parent.parent;
             Check(stimulusAnchor.name == "World-fixed study stimuli" && !stimulusAnchor.IsChildOf(Camera.main.transform),
                 "3D stimuli must be room-fixed rather than parented to the moving head camera.");
