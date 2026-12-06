@@ -123,16 +123,21 @@ with the study records because hashing the manifest does not hash the video byte
    For a pilot without working media, **PILOT ONLY: use tutorial placeholder**
    exercises this transition. In UD training, ask the participant to invent a
    gesture, record the creation outcome, choose the object response, and advance
-   to reinforcement.
+   to reinforcement. **Skip to Test** opens the current block’s first recall cue
+   directly from training or reinforcement and logs the skip in `events.csv`.
 9. During reinforcement, use **Gesture Performed** after the movement, then choose
-   the object response. During recall in all six blocks, choose **Correct** to show a
-   large green checkmark or **Incorrect** to show a large red X. **Ambiguous** and
-   **No Gesture** also show the X and keep their own scores in the log.
-   In an LLM block, after **Incorrect**, review the saved clip in ChatGPT and ask it
+   the object response. During recall in all six blocks, select **Start Recording**
+   before the gesture and **Stop & Save** afterward. **Correct** shows a large green
+   checkmark and starts the requested movement. In a regular block, **Incorrect**
+   shows a red X and lets you select **Next phase / cue** immediately. **Ambiguous**
+   and **No Gesture** also show the X and keep their own scores in the log.
+   In an LLM block, **Incorrect** also shows “AI is Analyzing the gesture you performed.”
+   below the X. Review the saved clip in ChatGPT and ask it
    to choose one of the 22 gestures. Compare its answer with the cue and select
    **AI Correct** or **AI Incorrect** to show the corresponding message in the
-   headset. Choose the object response as usual, then select **Next phase / cue**
-   once any animation has finished and the participant has seen the feedback.
+   headset. **AI Correct** starts the requested movement. **AI Incorrect** lets
+   you select **Next phase / cue** immediately. After a movement, wait for the
+   animation to finish before advancing.
 10. After all training/reinforcement pairs, the participant removes the headset and
     draws their favourite animal. The operator sees the timer. The app prevents early
     entry into recall; it does not automatically begin trials when the alarm sounds.

@@ -22,6 +22,8 @@ namespace MotionMind.Study
         public bool ResponseRecorded { get; private set; }
         public ObsGestureRecording Recording { get; private set; }
         public bool AutomaticGestureRecording { get; set; } = true;
+        public bool RequiresManualGestureRecording => Protocol?.Phase == StudyPhase.Recall && Protocol.configuration.includeLlmBlocks;
+        public bool UseAutomaticGestureRecording => AutomaticGestureRecording && Protocol != null && !RequiresManualGestureRecording;
         public bool GestureHandsTracked { get; private set; }
         public ManualLlmAssistance ManualLlm { get; private set; }
         public GestureEvaluation? Evaluation { get; private set; }
@@ -33,7 +35,7 @@ namespace MotionMind.Study
         public bool GestureCreated { get; private set; }
         public bool NoGestureCreated { get; private set; }
         public bool GesturePerformed { get; private set; }
-        public bool CanChooseObjectResponse => Protocol != null && (Protocol.Phase == StudyPhase.Recall ? Evaluation != null :
+        public bool CanChooseObjectResponse => Protocol != null && (Protocol.Phase == StudyPhase.Recall ? Evaluation != null && !NeedsLlmRecallFeedback :
             Protocol.Phase == StudyPhase.Training && Protocol.Source == GestureSource.UD ? GestureCreated || NoGestureCreated : GesturePerformed);
         public bool CanExecuteObjectAction => CanChooseObjectResponse && !NoGestureCreated && Evaluation != GestureEvaluation.NoGesture;
         public string AttemptStatus => Protocol == null ? "" : Protocol.Phase == StudyPhase.Training && Protocol.Source == GestureSource.UD ?
@@ -44,6 +46,7 @@ namespace MotionMind.Study
         public bool CanResetObjects => Protocol != null && Protocol.HasTrial && !Protocol.Paused && AnimationPending && AnimationFinished && !Recording.BlocksTrial;
         public bool CanAdvanceTrial => Protocol != null && Protocol.HasTrial && !Protocol.Paused && !Recording.BlocksTrial && HeadsetReady && !NeedsLlmRecallFeedback &&
             (Protocol.IsTutorialTraining ? Protocol.TutorialShown && !TutorialPlaying : ResponseRecorded && AnimationFinished);
+        public bool CanSkipToRecall => Protocol?.CanSkipToRecall == true && HeadsetReady && !Recording.BlocksTrial && !aborting && !fatalLoggingError;
         public bool CanManualRespond => Protocol != null && Protocol.CanRecordResponse && !ResponseRecorded && !PredictedApplied && !AnimationPending && !Recording.BlocksTrial && HeadsetReady &&
             !(Protocol.configuration.condition == "assisted" && Protocol.Phase == StudyPhase.Recall && UnaidedObservation == null) &&
             !(Protocol.configuration.condition == "assisted" && Protocol.Phase == StudyPhase.Recall && AiState == "analyzing");
@@ -81,7 +84,7 @@ namespace MotionMind.Study
         Transform worldStimuli;
         RectTransform recallFeedbackPanel;
         GameObject recallCheckmark, recallCross;
-        Text recallAiMessage;
+        Text recallAiMessage, recallAiAnalyzing;
         static readonly Color RecallGreen = new Color32(90, 242, 128, 255);
         static readonly Color RecallRed = new Color32(255, 88, 88, 255);
         Vector3 initialCubePosition, initialSpherePosition;
@@ -184,8 +187,8 @@ namespace MotionMind.Study
             if (automaticRecordingStarted && !Recording.Active && !Recording.Busy)
                 automaticRecordingStarted = false;
 
-            bool canWatch = AutomaticGestureRecording && !aborting && !fatalLoggingError &&
-                Protocol != null && Protocol.configuration.recordGestures && Protocol.CanRecordResponse &&
+            bool canWatch = UseAutomaticGestureRecording && !aborting && !fatalLoggingError &&
+                Protocol.configuration.recordGestures && Protocol.CanRecordResponse &&
                 !ResponseRecorded && !AnimationPending && HeadsetReady &&
                 Recording.FootageVerified && (automaticRecordingStarted || Recording.AwaitingAutomaticAttempt);
             if (!canWatch) {
@@ -399,6 +402,13 @@ namespace MotionMind.Study
             AddRecallStroke(recallCross.transform, Vector2.zero, 170, 45, RecallRed);
             AddRecallStroke(recallCross.transform, Vector2.zero, 170, -45, RecallRed);
 
+            recallAiAnalyzing = new GameObject("AI analyzing message", typeof(RectTransform), typeof(Text)).GetComponent<Text>();
+            PlaceInstructionLabel(recallAiAnalyzing, recallFeedbackPanel, -73, 68, 34);
+            recallAiAnalyzing.font = promptLabel.font;
+            recallAiAnalyzing.color = Color.white;
+            recallAiAnalyzing.alignment = TextAnchor.MiddleCenter;
+            recallAiAnalyzing.text = "AI is Analyzing the gesture you performed.";
+
             recallAiMessage = new GameObject("AI recall result", typeof(RectTransform), typeof(Text)).GetComponent<Text>();
             recallAiMessage.rectTransform.SetParent(recallFeedbackPanel, false);
             recallAiMessage.rectTransform.sizeDelta = new Vector2(790, 200);
@@ -495,7 +505,11 @@ namespace MotionMind.Study
                 Evaluation = evaluation;
                 Log.Append("gesture_evaluated", Protocol, Now, evaluation.ToString());
                 Log.AppendWoZ("gesture_evaluated", Protocol, Now, evaluation, 0);
-                if (Protocol.configuration.includeLlmBlocks) RefreshLabels();
+                if (Protocol.configuration.includeLlmBlocks) {
+                    if (evaluation == GestureEvaluation.Correct) AnimateObjectResponse(Protocol.ReferentId);
+                    else if (evaluation == GestureEvaluation.Incorrect && !NeedsLlmRecallFeedback) CompleteWithoutObjectAnimation();
+                    RefreshLabels();
+                }
             });
         }
 
@@ -507,6 +521,8 @@ namespace MotionMind.Study
                     throw new InvalidOperationException("Show the AI result after an incorrect recall in an LLM block.");
                 Log.Append("llm_recall_feedback", Protocol, Now, correct ? "Correct" : "Incorrect");
                 LlmRecallCorrect = correct;
+                if (correct) AnimateObjectResponse(Protocol.ReferentId);
+                else CompleteWithoutObjectAnimation();
                 RefreshLabels();
             });
         }
@@ -580,13 +596,18 @@ namespace MotionMind.Study
                 if (!CanManualRespond || !CanExecuteObjectAction || PredictedApplied || ManualLlm.BlocksAdvance)
                     throw new InvalidOperationException("Record the phase-appropriate gesture before choosing one object response.");
                 if (intentId < 1 || intentId > StudyReferents.Prompts.Length) throw new ArgumentOutOfRangeException(nameof(intentId));
-                ExecuteIntent(intentId);
-                ExecutedIntentId = intentId;
-                ResponseRecorded = true;
-                Log.Append("response_performed", Protocol, Now);
-                Log.Append("animation_command", Protocol, Now, intentId.ToString());
-                Log.AppendWoZ("action_executed", Protocol, Now, Evaluation, intentId, AttemptStatus);
+                AnimateObjectResponse(intentId);
             });
+        }
+
+        void AnimateObjectResponse(int intentId)
+        {
+            ExecuteIntent(intentId);
+            ExecutedIntentId = intentId;
+            ResponseRecorded = true;
+            Log.Append("response_performed", Protocol, Now);
+            Log.Append("animation_command", Protocol, Now, intentId.ToString());
+            Log.AppendWoZ("action_executed", Protocol, Now, Evaluation, intentId, AttemptStatus);
         }
 
         public void ExecuteManualPredictedAction(int id)
@@ -620,10 +641,15 @@ namespace MotionMind.Study
                 RequireSession();
                 if (!CanManualRespond || !CanChooseObjectResponse || PredictedApplied || ManualLlm.BlocksAdvance)
                     throw new InvalidOperationException("Record the phase-appropriate gesture before recording no object response.");
-                ResponseRecorded = true;
-                Log.Append(Evaluation == GestureEvaluation.NoGesture || NoGestureCreated ? "response_not_attempted" : "response_without_animation", Protocol, Now);
-                Log.AppendWoZ("no_object_response", Protocol, Now, Evaluation, 0, AttemptStatus);
+                CompleteWithoutObjectAnimation();
             });
+        }
+
+        void CompleteWithoutObjectAnimation()
+        {
+            ResponseRecorded = true;
+            Log.Append(Evaluation == GestureEvaluation.NoGesture || NoGestureCreated ? "response_not_attempted" : "response_without_animation", Protocol, Now);
+            Log.AppendWoZ("no_object_response", Protocol, Now, Evaluation, 0, AttemptStatus);
         }
 
         public void ResetObjects()
@@ -644,7 +670,7 @@ namespace MotionMind.Study
             else if (Protocol.Phase == StudyPhase.Training && Protocol.Source == GestureSource.UD) {
                 if (performed) MarkGestureCreated(); else MarkNoGestureCreated();
             } else if (performed) RecordGesturePerformed();
-            if (!CanChooseObjectResponse) return;
+            if (ResponseRecorded || !CanChooseObjectResponse) return;
             if (performed) ExecuteManualAction(Protocol.ReferentId);
             else NoObjectResponse();
         }
@@ -858,6 +884,18 @@ namespace MotionMind.Study
             });
         }
 
+        public void SkipToRecall()
+        {
+            Act(() => {
+                RequireSession();
+                if (!CanSkipToRecall)
+                    throw new InvalidOperationException("To skip to test, resume training or reinforcement with tracking active and finish any OBS recording.");
+                Log.Append("skip_to_recall", Protocol, Now);
+                Protocol.SkipToRecall();
+                EnterState();
+            });
+        }
+
         public void TogglePause()
         {
             Act(() => {
@@ -904,6 +942,7 @@ namespace MotionMind.Study
 
         void EnterState()
         {
+            automaticRecordingStarted = false;
             ResetGestureMotion();
             ManualLlm.ResetTrial();
             CancelAi();
@@ -992,8 +1031,12 @@ namespace MotionMind.Study
             if (!visible) return;
 
             bool showAi = LlmRecallCorrect.HasValue;
+            bool showAnalyzing = NeedsLlmRecallFeedback;
             recallCheckmark.SetActive(!showAi && Evaluation == GestureEvaluation.Correct);
             recallCross.SetActive(!showAi && Evaluation != GestureEvaluation.Correct);
+            var crossRect = (RectTransform)recallCross.transform;
+            crossRect.anchoredPosition = showAnalyzing ? new Vector2(0, 38) : Vector2.zero;
+            recallAiAnalyzing.gameObject.SetActive(showAnalyzing);
             recallAiMessage.gameObject.SetActive(showAi);
             if (showAi) {
                 bool correct = LlmRecallCorrect.Value;
