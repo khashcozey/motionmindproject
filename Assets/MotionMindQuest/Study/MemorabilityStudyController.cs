@@ -22,7 +22,8 @@ namespace MotionMind.Study
         public bool ResponseRecorded { get; private set; }
         public ObsGestureRecording Recording { get; private set; }
         public bool AutomaticGestureRecording { get; set; } = true;
-        public bool RequiresManualGestureRecording => Protocol?.Phase == StudyPhase.Recall && Protocol.configuration.includeLlmBlocks;
+        public bool RequiresManualGestureRecording => Protocol?.Phase == StudyPhase.Reinforcement ||
+            (Protocol?.Phase == StudyPhase.Recall && Protocol.configuration.includeLlmBlocks);
         public bool UseAutomaticGestureRecording => AutomaticGestureRecording && Protocol != null && !RequiresManualGestureRecording;
         public bool GestureHandsTracked { get; private set; }
         public ManualLlmAssistance ManualLlm { get; private set; }
@@ -879,6 +880,7 @@ namespace MotionMind.Study
                     Protocol.AdvanceBoundary(Now);
                 }
                 EnterState();
+                if (Protocol.Phase == StudyPhase.Reinforcement) Recording.StartRecording();
             });
         }
 
