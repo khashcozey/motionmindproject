@@ -1,0 +1,335 @@
+MOTIONMIND MEMORABILITY STUDY
+Button inventory
+
+TOTAL: 124 button and menu entries across the study workflows.
+
+  Launch and session setup                       9
+  OBS and trial recording                       19
+  Training, reinforcement, and recall           17
+  Numbered object actions                       22
+  Progress, files, and session end               14
+  Legacy assisted recall, manual LLM             21
+  Legacy assisted recall, Instant backend        17
+  Quest camera preview                           5
+
+The count includes alternate labels, confirmation dialog buttons, and study
+launch menus. It counts the 22 action buttons individually and counts the
+dynamic Begin [block name] block label once. The menu and operator button
+named Run Memorability Study share one entry. Other buttons with the same
+wording in different locations count separately. Hand footage verified is a
+disabled button state.
+Foldouts, checkboxes, dropdowns, fields, and keyboard shortcuts are outside
+the count. Buttons appear according to the mode, phase, and trial state.
+
+The main window is the desktop Unity window titled Memorability study. The
+researcher uses these controls. The participant sees the cues, tutorials,
+object responses, and feedback in the headset.
+
+
+1. LAUNCH AND SESSION SETUP (9)
+
+[Tools > MotionMind menu or the operator window before Play]
+  - Run Memorability Study | Opens the study scene and operator, enters Play,
+    and starts the camera preview workflow.
+
+[Tools > MotionMind menu]
+  - Memorability Study Operator | Opens the operator window.
+
+[Study Operator Guide and Hand Status window]
+  - Run Memorability Study (UD / ED / XD) | Launches the same study when
+    another scene is open and Play is stopped.
+  - Open Memorability Study Operator | Opens the operator when the
+    memorability scene is already active.
+
+[Operator > session setup]
+  - Choose a new seed | Generates a new randomization seed.
+  - Select tutorial manifest | Chooses the JSON file mapping gestures to
+    tutorial clips.
+  - Browse Storage Location | Chooses the research data directory.
+  - Open Research Data Directory | Opens the configured or default directory
+    in Explorer once it exists.
+  - Begin participant session | Starts the participant run with the configured
+    settings.
+
+Code: Assets/MotionMindQuest/Editor/MemorabilityStudySetup.cs:114
+      Assets/MotionMindQuest/Editor/QuestStudyOperator.cs:11
+      Assets/MotionMindQuest/Editor/MemorabilityStudyOperator.cs:630
+
+
+2. OBS AND TRIAL RECORDING (19)
+
+[Operator > OBS, at the top]
+  - Connect | Connects to the configured OBS WebSocket server.
+  - Reconnect | Reconnects to the server. Appears in place of Connect when
+    OBS is connected.
+  - Open OBS Studio | Launches OBS on Windows.
+
+[Operator > OBS > Advanced Settings]
+  - Save OBS Settings | Saves the WebSocket endpoint and password.
+  - Clear Saved OBS Password | Removes the saved password.
+  - Select ffmpeg.exe | Chooses the FFmpeg executable for manual LLM video
+    preparation.
+
+[Operator > OBS footage check]
+  - Start Test Recording | Starts a sample OBS recording.
+  - Stop Test Recording | Stops the sample and checks its output file.
+  - Preview Test Recording | Opens the sample in the default video player.
+  - Confirm I saw the intended hand footage | Confirms the preview showed the
+    intended hand footage and enables trial recording.
+  - Hand footage verified | Displays the confirmed state on the disabled
+    confirmation button.
+
+[Operator > Record gesture]
+  - Start Recording (F11) | Manually starts capture for the current attempt.
+  - Stop & Save (F12) | Stops capture, verifies a copy in study storage, and
+    logs the attempt.
+  - Preview Recording | Opens the most recently saved study clip, which may
+    belong to the previous trial.
+  - Open Gesture Folder | Opens the current gesture's recording folder in the
+    participant recording layout.
+  - Open Recording Folder | Opens the recording folder in the session-based
+    storage layout.
+  - Retry Saving Recording | Tries to save the same OBS clip after a save
+    failure. This button is part of the local OBS fix and has yet to be pushed.
+  - Record Another Attempt | Rearms recording for a fresh take on this trial.
+
+[Operator > Record gesture > Recording recovery]
+  - Flag Recording as Invalid | Logs the recording as invalid with the
+    entered reason.
+
+The Record automatically when hands move checkbox arms motion-triggered
+capture where available. Recall in the default six blocks uses manual start
+and stop. F11 and F12 are the defaults and can be changed during setup.
+
+Code: Assets/MotionMindQuest/Editor/MemorabilityStudyOperator.cs:152
+      Assets/MotionMindQuest/Editor/MemorabilityStudyOperator.cs:345
+      Assets/MotionMindQuest/Study/ObsGestureRecording.cs:574
+
+
+3. TRAINING, REINFORCEMENT, AND RECALL (17)
+
+[Operator > ED/XD training, beneath the cue]
+  - Play assigned gesture tutorial | Plays the assigned tutorial in the
+    headset. The clip normally starts automatically.
+  - Replay gesture video | Replays the assigned tutorial.
+  - PILOT ONLY: use tutorial placeholder | Records the pilot placeholder and
+    lets training progress without a playable tutorial.
+
+[Operator > 2 • Gesture and object response, UD training]
+  - Demonstrate Object Animation | Shows the requested movement as a
+    demonstration.
+  - Gesture Created | Logs that the participant invented a gesture.
+  - No Gesture Created | Logs that the participant did not invent a gesture.
+  - Redefine Gesture | Reopens gesture creation after Gesture Created so the
+    participant can revise it.
+
+[Operator > 2 • Gesture and object response, reinforcement]
+  - Gesture Performed | Logs that the participant performed the gesture.
+
+[Operator > 2 • Human recall evaluation]
+  - Correct | Logs a correct recall. In the six-block study, shows a green
+    checkmark and plays the requested movement.
+  - Incorrect | Logs an incorrect recall. In the six-block study, shows a red
+    X. A regular block can advance without movement. An LLM block waits for
+    the AI result.
+  - Ambiguous | Logs an ambiguous recall. In the six-block study, shows a red
+    X and leaves the object response for the researcher to choose.
+  - No Gesture | Logs that there was no gesture. In the six-block study,
+    shows a red X. Use No Object Response to complete the trial response.
+  - AI Correct | After Incorrect in an LLM block, logs that ChatGPT matched
+    the cue, shows the AI success message, and plays the requested action.
+  - AI Incorrect | After Incorrect in an LLM block, logs that ChatGPT missed
+    the cue, shows the AI failure message, and allows advancement without
+    movement.
+
+[Operator > gesture or recall response area]
+  - Execute Requested Action | Plays and logs the current cue's action.
+  - No Object Response | Completes and logs the response without an animation.
+  - Reset Objects | Restores objects after an animation finishes and keeps
+    the current cue open.
+
+AI Correct and AI Incorrect record the researcher's comparison with the
+ChatGPT answer. The researcher reviews the saved clip separately. In Legacy
+three-block mode, human scores are logged without the six-block checkmark or X.
+
+Code: Assets/MotionMindQuest/Editor/MemorabilityStudyOperator.cs:508
+      Assets/MotionMindQuest/Editor/MemorabilityStudyOperator.cs:747
+      Assets/MotionMindQuest/Study/MemorabilityStudyController.cs:499
+
+
+4. NUMBERED OBJECT ACTIONS (22)
+
+These appear under Human recall evaluation when manual action selection is
+available in a non-assisted recall. Each executes and logs the displayed
+action. The button matching the requested cue is highlighted green.
+
+[Movement]
+  - 1 — Move yellow cube to the right side of purple capsule
+  - 2 — Move yellow cube to the left side of blue cylinder
+  - 3 — Move yellow cube up
+  - 4 — Move yellow cube down
+  - 5 — Move yellow cube towards yourself
+  - 6 — Move yellow cube away from yourself
+
+[Rotation]
+  - 7 — Roll yellow cube clockwise
+  - 8 — Roll yellow cube counter clockwise
+  - 9 — Spin yellow cube left
+  - 10 — Spin yellow cube right
+  - 11 — Rotate yellow cube up
+  - 12 — Rotate yellow cube down
+
+[Scaling]
+  - 13 — Enlarge yellow cube
+  - 14 — Shrink yellow cube
+  - 21 — Enlarge both yellow cube and green sphere
+  - 22 — Shrink both yellow cube and green sphere
+
+[Abstract Actions]
+  - 15 — Create object
+  - 16 — Destroy yellow cube
+  - 17 — Select yellow cube
+  - 18 — Select both yellow cube and green sphere
+  - 19 — Destroy both yellow cube and green sphere
+  - 20 — Create two objects at the same time
+
+Code: Assets/MotionMindQuest/Editor/MemorabilityStudyOperator.cs:563
+      Assets/MotionMindQuest/Study/MemorabilityProtocol.cs:200
+
+
+5. PROGRESS, FILES, AND SESSION END (14)
+
+[Operator > Session details and files]
+  - Open session folder | Opens the current participant session folder and
+    its logs.
+  - Open participant recordings | Opens the participant's recording folder
+    when that storage layout is in use.
+
+[Operator > beneath the active trial]
+  - Begin reinforcement (Up arrow) | Enters reinforcement for the current
+    ED/XD cue after the tutorial requirement is met.
+  - Next phase / cue (Up arrow) | Advances to the next cue or phase after
+    the required response, animation, and feedback are complete.
+  - Skip to Test | In six-block training or reinforcement, jumps to the
+    current block's first recall cue and logs the skip.
+
+[Operator > between trial phases]
+  - Drawing complete → show recall instructions | Opens recall instructions
+    after the drawing timer expires.
+  - Instructions read aloud / questions answered → begin recall | Starts
+    recall once the headset is ready.
+  - Begin [block name] block | Starts the next scheduled block. The label
+    uses the block's actual name, such as Begin ED-LLM block.
+
+[Operator > bottom of the active session]
+  - Pause session | Pauses study actions. The drawing timer keeps running.
+  - Resume session | Resumes study actions when the headset is ready.
+  - Record note / video synchronization marker | Writes a timestamped
+    researcher note to the session log.
+  - Abort session | Opens the session-end confirmation.
+
+[End this session? confirmation]
+  - Abort | Ends the run, stops and saves any confirmed study recording, and
+    retains the existing records.
+  - Continue | Closes the confirmation and keeps the session open.
+
+Code: Assets/MotionMindQuest/Editor/MemorabilityStudyOperator.cs:720
+
+
+6. LEGACY ASSISTED RECALL, MANUAL LLM (21)
+
+These controls appear during recall when Legacy three-block mode and the
+assisted condition are selected.
+
+[Operator > 3 • Manual LLM assistance]
+  - Prepare Video for ChatGPT | Prepares the selected saved attempt for
+    manual review and upload.
+  - Open Prepared Video Folder | Opens the prepared clip's folder.
+  - Open Prepared Video | Plays the prepared clip.
+  - Confirm video reviewed and suitable for upload | Logs the researcher's
+    review and approval of the clip.
+  - Copy Standardized Prompt | Copies the study prompt to the clipboard.
+  - Open ChatGPT | Opens ChatGPT in the browser for manual upload and review.
+  - Manual analysis started | Logs the start of manual analysis.
+  - ChatGPT result available | Logs that the result is ready and enables
+    prediction entry.
+  - Record LLM Prediction | Saves the gesture or Uncertain result, confidence,
+    model label, and any pasted response text.
+  - Correct Entered Prediction | Records a correction. Opens a confirmation
+    if feedback has already been shown.
+
+[Manual LLM assistance dialogs]
+  - OK | Dismisses the Video preparation unavailable dialog.
+  - Record correction | Confirms a correction to a prediction already shown
+    to the participant. Both entries are kept in the event log.
+  - Cancel | Closes the correction confirmation without recording it.
+
+[Operator > 4 • Participant feedback and object response]
+  - Show Recognized Gesture | Displays the recorded prediction in the headset.
+  - Hide Recognized Gesture | Hides the displayed prediction.
+  - Clear LLM Feedback | Also hides the displayed prediction.
+  - Apply Predicted Action | Executes and logs a concrete predicted action.
+  - No Object Response | Completes the response without animation after a
+    prediction was recorded.
+
+[Operator > Unavailable or skip recovery]
+  - Mark LLM Unavailable / Skip Assistance | Opens the skip confirmation after
+    the researcher enters a reason.
+
+[Skip manual assistance? confirmation]
+  - Skip assistance | Logs the reason and leaves the object response for
+    separate entry.
+  - Cancel | Closes the confirmation and keeps LLM assistance available.
+
+Code: Assets/MotionMindQuest/Editor/MemorabilityStudyOperator.cs:415
+
+
+7. LEGACY ASSISTED RECALL, INSTANT BACKEND (17)
+
+[Operator > Legacy Instant backend controls > Assisted recall]
+  - Check backend readiness | Checks the configured inference backend.
+  - OFFLINE TEST: select recorded JPG folder | Loads recorded JPG frames when
+    the camera source is unavailable.
+  - Correct | Logs a successful unaided recall.
+  - Incomplete / ambiguous — analyze gesture | Logs an incomplete unaided
+    attempt and makes it eligible for analysis.
+  - Incorrect — analyze gesture | Logs an unsuccessful unaided attempt and
+    makes it eligible for analysis.
+  - No gesture | Logs that no unaided gesture was observed.
+  - Freeze and save preceding gesture attempt | Saves the buffered frames
+    from the preceding eligible attempt.
+  - Play replay | Starts playback of the saved frame sequence.
+  - Pause replay | Pauses playback of the saved frame sequence.
+  - Discard and re-record | Clears the frozen attempt from the current
+    analysis so another attempt can be captured.
+  - Ask AI: identify intent | Sends the frozen attempt to the configured
+    backend for inference.
+  - Cancel analysis | Cancels an inference request in progress.
+  - Participant confirmed — apply prediction | Applies the predicted action
+    after participant confirmation.
+  - Participant rejected prediction | Dismisses a concrete prediction without
+    applying it.
+  - Dismiss | Closes a result that has no concrete prediction.
+  - Record attempted trial outcome | Logs an assisted trial outcome after a
+    gesture was attempted.
+  - Record no-attempt outcome | Logs an assisted trial outcome when no gesture
+    was attempted.
+
+Code: Assets/MotionMindQuest/Editor/MemorabilityStudyOperator.cs:86
+
+
+8. QUEST CAMERA PREVIEW (5)
+
+[Tools > MotionMind menu]
+  - Quest Camera Preview | Opens the researcher's Quest camera preview and
+    hand-status window.
+
+[Quest Camera Preview > Physical RGB camera]
+  - Open camera-only desktop window | Opens the raw video output for preview
+    or OBS Window Capture once a feed is available.
+  - Start / retry camera preview | Starts the Quest RGB feed or retries it.
+  - Restart camera preview | Restarts the requested feed.
+  - Stop camera preview | Stops the feed and releases the camera.
+
+Code: Assets/MotionMindQuest/Editor/QuestCameraPreview.cs:34
+      Assets/MotionMindQuest/Editor/QuestCameraPreview.cs:280
