@@ -401,6 +401,7 @@ namespace MotionMind.Editor
                 if (GUILayout.Button(study.Log.participantRecordingDirectory == null ? "Open Recording Folder" : "Open Gesture Folder"))
                     EditorUtility.RevealInFinder(recording.RecordingFolder);
             EditorGUILayout.EndHorizontal();
+            if (recording.CanRetrySave && GUILayout.Button("Retry Saving Recording")) recording.RetrySave();
             using (new EditorGUI.DisabledScope(!recording.CanRetry))
                 if (GUILayout.Button("Record Another Attempt")) recording.RecordAnotherAttempt();
             showRecordingRecovery = EditorGUILayout.Foldout(showRecordingRecovery, "Recording recovery", true);

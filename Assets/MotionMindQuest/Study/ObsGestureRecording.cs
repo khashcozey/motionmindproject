@@ -89,17 +89,20 @@ namespace MotionMind.Study
         // Keep OBS's original. A verified copy is promoted only after its size and hash match.
         public static string CopyVerified(string original, string destination)
         {
-            var source = new FileInfo(original);
-            if (!source.Exists || source.Length == 0) throw new IOException("OBS recording is missing or empty: " + original);
+            using (var source = File.OpenRead(original)) return CopyVerified(source, destination);
+        }
+
+        internal static string CopyVerified(FileStream source, string destination)
+        {
+            if (source.Length == 0) throw new IOException("OBS recording is empty: " + source.Name);
             Directory.CreateDirectory(Path.GetDirectoryName(destination));
             if (File.Exists(destination)) throw new IOException("Recording destination already exists: " + destination);
             string partial = destination + ".partial." + Guid.NewGuid().ToString("N");
-            using (var input = File.OpenRead(original))
-            using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None)) input.CopyTo(output);
+            using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None)) source.CopyTo(output);
             if (new FileInfo(partial).Length != source.Length) throw new IOException("Recording copy size mismatch; partial copy retained: " + partial);
             using (var sha = SHA256.Create()) {
-                byte[] first, second;
-                using (var input = File.OpenRead(original)) first = sha.ComputeHash(input);
+                source.Position = 0;
+                byte[] first = sha.ComputeHash(source), second;
                 using (var input = File.OpenRead(partial)) second = sha.ComputeHash(input);
                 if (!StructuralComparisons.StructuralEqualityComparer.Equals(first, second))
                     throw new IOException("Recording copy hash mismatch; partial copy retained: " + partial);
@@ -296,6 +299,8 @@ namespace MotionMind.Study
         public bool CanStart => AwaitingAttempt && client.Connected && FootageVerified && !checking;
         bool CanStopOutput => !Busy && !checking && client.Connected && Active && ownsRecording;
         public bool CanStop => current != null && CanStopOutput;
+        public bool CanRetrySave => !Busy && !Active && !Uncertain && !loggingFailed && NeedsResolution &&
+            current?.status == "save_failed" && !string.IsNullOrEmpty(current.originalObsPath);
         public bool CanRetry => !Busy && !Active && !Uncertain && (current != null || SameTrial(LastFinalized));
         public bool CanFlagInvalid => !Busy && !Active && !Uncertain && (current != null || SameTrial(LastFinalized));
         string Key() => protocol.BlockIndex + "/" + protocol.Source + "/" + protocol.Phase + "/" + protocol.TrialIndex;
@@ -590,7 +595,23 @@ namespace MotionMind.Study
                 current.originalObsPath = original;
                 current.durationSeconds = lastDuration;
             }
+
+            yield return SaveOutput(original, test);
+        }
+
+        public void RetrySave()
+        {
+            if (!CanRetrySave) return;
+            Busy = true;
+            Error = null;
+            RecordingStatus = "Saving Recording";
+            StartCoroutine(SaveOutput(current.originalObsPath, false));
+        }
+
+        IEnumerator SaveOutput(string original, bool test)
+        {
             string destination = null;
+            string error = null;
             try {
                 if (string.IsNullOrEmpty(original)) throw new IOException("OBS did not return an output path.");
                 if (!test) destination = ResearchStorage.Destination(log.directory, current, original,
@@ -611,6 +632,7 @@ namespace MotionMind.Study
                     current.fileSize = save.Result;
                     current.relativePath = Path.GetRelativePath(log.directory, destination);
                     current.status = "saved";
+                    current.error = null;
                     Write("saved");
                     if (loggingFailed) { RecordingStatus = "Recording Failed. File copied, but metadata write failed."; NeedsResolution = true; }
                     else {
@@ -618,6 +640,7 @@ namespace MotionMind.Study
                         LastFinalized = current;
                         savedAttempts.Add(current);
                         RecordingStatus = "Recording Saved";
+                        NeedsResolution = false;
                         current = null;
                     }
                 }
@@ -635,13 +658,23 @@ namespace MotionMind.Study
 
         static long VerifyOutput(string original, string destination)
         {
-            var source = new FileInfo(original);
+            IOException lockError = null;
             for (int i = 0; i < 50; i++) {
-                source.Refresh();
-                if (source.Exists && source.Length > 0)
-                    return destination == null ? source.Length : new FileInfo(ResearchStorage.CopyVerified(original, destination)).Length;
-                Thread.Sleep(100);
+                lockError = null;
+                FileStream source = null;
+                try { source = File.OpenRead(original); }
+                catch (FileNotFoundException) { }
+                catch (IOException exception) when ((exception.HResult & 0xffff) == 32 || (exception.HResult & 0xffff) == 33) {
+                    lockError = exception;
+                }
+                using (source) {
+                    if (source != null && source.Length > 0)
+                        return destination == null ? source.Length : new FileInfo(ResearchStorage.CopyVerified(source, destination)).Length;
+                }
+                if (i < 49) Thread.Sleep(100);
             }
+            if (lockError != null)
+                throw new IOException("The OBS file is still locked. Close any app using it and try again.", lockError);
             throw new IOException("OBS file missing or empty: " + original);
         }
 
