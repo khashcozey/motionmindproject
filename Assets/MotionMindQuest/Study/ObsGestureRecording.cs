@@ -308,6 +308,16 @@ namespace MotionMind.Study
             record.block == protocol.BlockIndex + 1 && record.source == protocol.Source.ToString() &&
             record.phase == protocol.Phase.ToString() && record.trial == protocol.TrialIndex + 1;
         static string Utc() => DateTime.UtcNow.ToString("O");
+        void Timing(string flag, string value = "", GestureRecordingRecord record = null)
+        {
+            if (log == null || protocol == null) return;
+            try { log.Timing(flag, "obs", protocol, value, record ?? current); }
+            catch (Exception error) {
+                loggingFailed = true;
+                Error = "Recording timing metadata could not be saved: " + error.Message;
+                Debug.LogError(Error);
+            }
+        }
         static string Failure(Task task) => task.IsCanceled ? "OBS request timed out." : task.IsFaulted ? task.Exception.GetBaseException().Message : null;
 
         public void BeginSession(MemorabilitySessionLog sessionLog, MemorabilityProtocol sessionProtocol, MemorabilityStudyController controller)
@@ -412,6 +422,7 @@ namespace MotionMind.Study
                 if (current != null && current.status != "connection_lost") {
                     current.status = "connection_lost";
                     Write("connection_lost");
+                    Timing("recording_failed", "connection_lost");
                 }
             }
         }
@@ -487,6 +498,7 @@ namespace MotionMind.Study
             if (error != null) {
                 Error = error;
                 RecordingStatus = "Recording Failed";
+                if (!test) Timing("recording_failed", error);
                 LoseConnection(error);
                 Busy = false;
                 yield break;
@@ -519,6 +531,7 @@ namespace MotionMind.Study
                     startRequestedUtc = Utc(), status = "start_requested"
                 };
                 Write("start_requested");
+                Timing("obs_recording_requested");
                 if (loggingFailed) { current = null; Busy = false; yield break; }
             } else {
                 LastTestFile = null;
@@ -555,9 +568,11 @@ namespace MotionMind.Study
                 startedAt = Time.realtimeSinceStartupAsDouble;
                 RecordingStatus = "Recording in Progress";
                 if (current != null) { current.startedUtc = Utc(); current.status = "recording"; Write("started"); }
+                if (!test) Timing("obs_recording_active");
             } else {
                 Error = error; Uncertain = true; RecordingStatus = "Recording Failed. Start could not be confirmed.";
                 if (current != null) { current.status = "start_unconfirmed"; current.error = error; Write("start_failed"); }
+                if (!test) Timing("recording_failed", error);
                 LoseConnection(error);
             }
             Busy = false; lastCheck = Time.realtimeSinceStartupAsDouble;
@@ -576,6 +591,7 @@ namespace MotionMind.Study
             RecordingStatus = "Saving Recording";
             if (current != null) {
                 current.stopRequestedUtc = Utc(); current.status = "stop_requested"; Write("stop_requested");
+                Timing("obs_recording_stop_requested");
             }
             var stop = client.RequestAsync("StopRecord");
             while (!stop.IsCompleted) yield return null;
@@ -583,6 +599,7 @@ namespace MotionMind.Study
             string original = error == null ? stop.Result.outputPath : null;
             if (error != null) {
                 Error = error;
+                if (!test) Timing("recording_failed", error);
                 LoseConnection(error);
                 Busy = false;
                 yield break;
@@ -594,6 +611,7 @@ namespace MotionMind.Study
                 current.stoppedUtc = Utc();
                 current.originalObsPath = original;
                 current.durationSeconds = lastDuration;
+                Timing("obs_recording_stopped");
             }
 
             yield return SaveOutput(original, test);
@@ -602,6 +620,7 @@ namespace MotionMind.Study
         public void RetrySave()
         {
             if (!CanRetrySave) return;
+            Timing("recording_retry_save_requested");
             Busy = true;
             Error = null;
             RecordingStatus = "Saving Recording";
@@ -634,6 +653,7 @@ namespace MotionMind.Study
                     current.status = "saved";
                     current.error = null;
                     Write("saved");
+                    Timing("recording_saved", "verified", current);
                     if (loggingFailed) { RecordingStatus = "Recording Failed. File copied, but metadata write failed."; NeedsResolution = true; }
                     else {
                         LastSavedFile = destination;
@@ -650,6 +670,7 @@ namespace MotionMind.Study
                 RecordingStatus = "Recording Failed";
                 if (current != null) {
                     current.status = "save_failed"; current.error = error; Write("failed");
+                    Timing("recording_failed", error);
                     NeedsResolution = true;
                 }
             }
@@ -699,7 +720,7 @@ namespace MotionMind.Study
         public void RecordAnotherAttempt()
         {
             if (!CanRetry) return;
-            if (current != null) { current.status = "retry_requested"; Write("retry_requested"); current = null; }
+            if (current != null) { current.status = "retry_requested"; Write("retry_requested"); Timing("recording_retry_requested"); current = null; }
             NeedsResolution = false; repeatApproved = true; Error = null;
             RecordingStatus = "Ready for another attempt";
         }
@@ -712,6 +733,7 @@ namespace MotionMind.Study
             catch (Exception error) { loggingFailed = true; Error = "Recording invalidation could not be saved: " + error.Message; return; }
             if (target == current) current = null;
             NeedsResolution = false;
+            Timing("recording_invalidated", reason, target);
             repeatApproved = true;
             RecordingStatus = "Invalid recording flagged";
         }
