@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Diagnostics;
 using UnityEngine;
 
 namespace MotionMind.Study
@@ -76,6 +77,13 @@ namespace MotionMind.Study
         readonly string participant;
         readonly bool pilot;
         readonly double startedAt;
+        readonly Stopwatch sessionClock = new Stopwatch();
+        long previousTimingMs;
+        int timingSequence;
+        public string LastTimingEvent { get; private set; } = "";
+        public string LastTimingUtc { get; private set; } = "";
+        public string TimingStatus { get; private set; } = "Saving";
+        public TimeSpan SessionElapsed => sessionClock.Elapsed;
         int sequence;
         static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
@@ -129,8 +137,44 @@ namespace MotionMind.Study
                 "timestamp_utc,event,participant_id,session_id,run_id,condition,gesture_set,block,phase,trial,requested_referent_id,recording_id,prepared_path,human_evaluation,predicted_id,predicted_action,confidence,model_label,detail\n", new UTF8Encoding(false));
             File.WriteAllText(Path.Combine(directory, "recordings.csv"),
                 "recording_id,participant_id,session_id,run_id,condition,source,block,phase,trial_number,referent_id,attempt_number,attempt_id,event,timestamp_utc,start_requested_utc,started_utc,stop_requested_utc,stopped_utc,duration_seconds,file_size,original_obs_path,session_relative_path,status,validity,error\n", new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(directory, "timing-events.csv"),
+                "event_sequence,participant_id,session_id,pilot,group,block_number,block_label,gesture_source,llm_enabled,phase,trial_index,referent_id,gesture_name,attempt_number,attempt_id,recording_id,event_flag,event_source,event_value,timestamp_utc,elapsed_ms,elapsed_seconds,delta_ms,human_evaluation,ai_evaluation,executed_action_id,recording_path,notes\n", new UTF8Encoding(false));
             WriteCodingTemplate(protocol);
+            sessionClock.Start();
+            Timing("session_started", "system", protocol);
             Append("session_started", protocol, now);
+        }
+
+        // All timing rows use this single session clock. Snapshot before formatting or disk I/O.
+        public void Timing(string flag, string source, MemorabilityProtocol protocol, string value = "",
+            GestureRecordingRecord recording = null, GestureEvaluation? human = null, bool? ai = null,
+            int? actionId = null, string notes = "")
+        {
+            long ms = sessionClock.ElapsedMilliseconds;
+            string utc = DateTime.UtcNow.ToString("O", Invariant);
+            int referent = protocol.HasTrial ? protocol.ReferentId : 0;
+            string[] fields = {
+                (++timingSequence).ToString(Invariant), participant, sessionId, pilot ? "true" : "false",
+                protocol.configuration.group.ToString(Invariant), (protocol.BlockIndex + 1).ToString(Invariant),
+                protocol.BlockLabel, protocol.Source.ToString(), protocol.blocks[protocol.BlockIndex].forLlm ? "true" : "false",
+                protocol.Phase.ToString(), protocol.HasTrial ? (protocol.TrialIndex + 1).ToString(Invariant) : "",
+                referent == 0 ? "" : referent.ToString(Invariant), referent == 0 ? "" : StudyReferents.DisplayPrompt(referent),
+                recording == null ? "" : recording.attemptNumber.ToString(Invariant), recording?.attemptId ?? "",
+                recording?.recordingId ?? "", flag, source, value ?? "", utc, ms.ToString(Invariant),
+                (ms / 1000.0).ToString("F3", Invariant), (ms - previousTimingMs).ToString(Invariant),
+                human?.ToString() ?? "", ai.HasValue ? (ai.Value ? "Correct" : "Incorrect") : "",
+                actionId.HasValue ? actionId.Value.ToString(Invariant) : "", recording?.relativePath ?? "", notes ?? ""
+            };
+            try {
+                File.AppendAllText(Path.Combine(directory, "timing-events.csv"), Row(fields), new UTF8Encoding(false));
+                previousTimingMs = ms;
+                LastTimingEvent = flag; LastTimingUtc = utc; TimingStatus = "Saved";
+                if (flag == "session_completed" || flag == "session_aborted" || flag == "session_interrupted")
+                    sessionClock.Stop();
+            } catch {
+                TimingStatus = "SAVE FAILED";
+                throw;
+            }
         }
 
         public void Append(string eventName, MemorabilityProtocol protocol, double now, string note = "")

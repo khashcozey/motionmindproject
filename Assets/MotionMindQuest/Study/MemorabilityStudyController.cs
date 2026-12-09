@@ -105,6 +105,8 @@ namespace MotionMind.Study
         double animationStartedAt;
         double animationMinimumSeconds;
         bool cubeActionSeen, sphereActionSeen;
+        bool animationStartedLogged;
+        bool animationCompletedLogged;
         string cubeActionClip, sphereActionClip;
         bool AnimationFinished {
             get {
@@ -165,6 +167,14 @@ namespace MotionMind.Study
             if (AnimationPending) {
                 ActionAnimatorFinished(cube, cubeActionClip, ref cubeActionSeen);
                 ActionAnimatorFinished(sphere, sphereActionClip, ref sphereActionSeen);
+                if (!animationStartedLogged && (cubeActionSeen || sphereActionSeen)) {
+                    animationStartedLogged = true;
+                    Log.Timing("animation_started", "system", Protocol, actionId: ExecutedIntentId == 0 ? (int?)null : ExecutedIntentId);
+                }
+                if (!animationCompletedLogged && AnimationFinished) {
+                    Log.Timing("animation_completed", "system", Protocol, actionId: ExecutedIntentId == 0 ? (int?)null : ExecutedIntentId);
+                    animationCompletedLogged = true;
+                }
             }
             if (Protocol.HasTrial && !Protocol.Paused) {
                 if (!HeadTracked) Act(() => SetPaused(true, "tracking_lost_session_paused"));
@@ -174,13 +184,21 @@ namespace MotionMind.Study
             if (Protocol.Phase == StudyPhase.Drawing && !drawingAlarmPlayed && Protocol.DrawingRemaining(Now) <= 0) {
                 drawingAlarmPlayed = true;
                 Act(() => {
+                    Log.Timing("drawing_interval_expired", "system", Protocol);
                     Log.Append("drawing_interval_elapsed", Protocol, Now);
 #if UNITY_EDITOR
                     if (!Application.isBatchMode) UnityEditor.EditorApplication.Beep();
 #endif
                 });
             }
-            if (StudyControlInput.Pressed(KeyCode.UpArrow)) Next();
+            if (StudyControlInput.Pressed(KeyCode.UpArrow)) {
+                Log.Timing(Protocol.IsTutorialTraining ? "begin_reinforcement_clicked" :
+                    Protocol.Phase == StudyPhase.Drawing ? "drawing_complete_clicked" :
+                    Protocol.Phase == StudyPhase.RecallInstructions ? "begin_recall_clicked" :
+                    Protocol.Phase == StudyPhase.BetweenBlocks ? "begin_next_block_clicked" : "next_cue_clicked",
+                    "keyboard_shortcut", Protocol);
+                Next();
+            }
         }
 
         void LateUpdate()
@@ -214,6 +232,7 @@ namespace MotionMind.Study
                     Recording.StopAndSave();
             } else if (GestureHandsTracked && now - lastGestureMotion <= GestureStartWindowSeconds && Recording.CanStart) {
                 automaticRecordingStarted = true;
+                Log.Timing("recording_automatically_triggered", "system", Protocol);
                 Recording.StartRecording();
             }
         }
@@ -302,6 +321,7 @@ namespace MotionMind.Study
                 var log = new MemorabilitySessionLog(protocol, materials, Now, outputRoot, participantRecordings);
                 Protocol = protocol;
                 Log = log;
+                Log.Timing("begin_participant_session_clicked", "researcher_button", Protocol);
                 Recording.BeginSession(log, protocol, this);
                 PlaceWorldStimuli();
                 Capture.BufferSeconds = configuration.captureSeconds;
@@ -476,6 +496,7 @@ namespace MotionMind.Study
                     throw new InvalidOperationException("No tutorial video is available for this gesture. Pilot sessions can explicitly mark a placeholder.");
                 Log.Append(TutorialPlayed ? "tutorial_replay_requested" : "tutorial_requested",
                     Protocol, Now, Path.GetRelativePath(materials.root, path));
+                Log.Timing("tutorial_presentation_requested", "system", Protocol, TutorialPlayed ? "replay" : "first_viewing");
                 video.url = new Uri(path).AbsoluteUri;
                 preparingVideo = true;
                 video.Prepare();
@@ -502,6 +523,9 @@ namespace MotionMind.Study
                 if (!CanManualRespond || Protocol.Phase != StudyPhase.Recall || Evaluation != null || PredictedApplied)
                     throw new InvalidOperationException("This trial is not ready for gesture evaluation or is already evaluated.");
                 Evaluation = evaluation;
+                Log.Timing("human_evaluation_" + (evaluation == GestureEvaluation.NoGesture ? "no_gesture" : evaluation.ToString().ToLowerInvariant()), "system", Protocol,
+                    human: evaluation);
+                Log.Timing("feedback_presentation_requested", "system", Protocol, evaluation.ToString(), human: evaluation);
                 Log.Append("gesture_evaluated", Protocol, Now, evaluation.ToString());
                 Log.AppendWoZ("gesture_evaluated", Protocol, Now, evaluation, 0);
                 if (Protocol.configuration.includeLlmBlocks) {
@@ -520,6 +544,7 @@ namespace MotionMind.Study
                     throw new InvalidOperationException("Show the AI result after an incorrect recall in an LLM block.");
                 Log.Append("llm_recall_feedback", Protocol, Now, correct ? "Correct" : "Incorrect");
                 LlmRecallCorrect = correct;
+                Log.Timing("feedback_presentation_requested", "system", Protocol, ai: correct);
                 if (correct) AnimateObjectResponse(Protocol.ReferentId);
                 else CompleteWithoutObjectAnimation();
                 RefreshLabels();
@@ -699,8 +724,11 @@ namespace MotionMind.Study
             sphereActionClip = intentId >= 18 ? StudyReferents.SphereClipNames[intentId - 18] : null;
             animationMinimumSeconds = Math.Max(ClipLength(cube, cubeActionClip), ClipLength(sphere, sphereActionClip));
             cubeActionSeen = sphereActionSeen = false;
+            animationStartedLogged = false;
+            animationCompletedLogged = false;
             animationStartedAt = Now;
             AnimationPending = true;
+            Log.Timing("object_animation_requested", "system", Protocol, actionId: intentId);
         }
         public void CheckBackend() { StartCoroutine(CheckBackendRoutine()); }
         IEnumerator CheckBackendRoutine()
@@ -872,6 +900,10 @@ namespace MotionMind.Study
                     ManualLlm.TrialCompleted();
                     ManualLlm.Hide();
                     Log.AppendWoZ("trial_completed", Protocol, Now, Evaluation, ExecutedIntentId, AttemptStatus);
+                    Log.Timing("trial_completed", "system", Protocol, human: Evaluation,
+                        ai: LlmRecallCorrect, actionId: ExecutedIntentId == 0 ? (int?)null : ExecutedIntentId);
+                    if (Protocol.Phase == StudyPhase.Recall && Protocol.TrialIndex == 21)
+                        Log.Timing("block_completed", "system", Protocol);
                     Protocol.CompleteResponse(Now);
                 }
                 else {
@@ -880,7 +912,10 @@ namespace MotionMind.Study
                     Protocol.AdvanceBoundary(Now);
                 }
                 EnterState();
-                if (Protocol.Phase == StudyPhase.Reinforcement) Recording.StartRecording();
+                if (Protocol.Phase == StudyPhase.Reinforcement && Recording.CanStart) {
+                    Log.Timing("recording_automatically_triggered", "system", Protocol);
+                    Recording.StartRecording();
+                }
             });
         }
 
@@ -915,6 +950,8 @@ namespace MotionMind.Study
             }
             else if (tutorialSurface.gameObject.activeSelf) video.Play();
             Log.Append(eventType, Protocol, Now);
+            Log.Timing(eventType == "resumed" ? "tracking_recovered_or_resumed" :
+                eventType.Contains("tracking") || eventType.Contains("focus") ? "tracking_interrupted" : "session_paused", "system", Protocol, eventType);
             RefreshLabels();
         }
 
@@ -936,6 +973,7 @@ namespace MotionMind.Study
                 Protocol.Abort();
                 StopTutorial();
                 Log.Append("session_aborted", Protocol, Now);
+                Log.Timing("session_aborted", "system", Protocol);
                 RefreshLabels();
             });
         }
@@ -960,6 +998,12 @@ namespace MotionMind.Study
             StopTutorial();
             ResetStimulus();
             Log.Append(Protocol.Phase == StudyPhase.Completed ? "session_completed" : "state_entered", Protocol, Now);
+            Log.Timing(Protocol.Phase == StudyPhase.Completed ? "session_completed" : "phase_entered", "system", Protocol);
+            if (Protocol.Phase == StudyPhase.Training && Protocol.TrialIndex == 0)
+                Log.Timing("block_started", "system", Protocol);
+            if (Protocol.HasTrial) Log.Timing("cue_presentation_requested", "system", Protocol);
+            if (Protocol.Phase == StudyPhase.Drawing) Log.Timing("drawing_interval_started", "system", Protocol);
+            if (Protocol.Phase == StudyPhase.RecallInstructions) Log.Timing("recall_instructions_displayed", "system", Protocol);
             RefreshLabels();
             if (Protocol.IsTutorialTraining && (!Protocol.configuration.pilot || File.Exists(AssignedTutorialPath())))
                 PlayTutorial();
@@ -1050,7 +1094,10 @@ namespace MotionMind.Study
             if (!preparingVideo || Protocol?.IsTutorialTraining != true || fatalLoggingError) return;
             preparingVideo = false;
             tutorialSurface.gameObject.SetActive(true);
-            if (!Protocol.Paused && HeadsetReady) player.Play();
+            if (!Protocol.Paused && HeadsetReady) {
+                player.Play();
+                Log.Timing("tutorial_playback_started", "system", Protocol);
+            }
         }
         void OnVideoEnded(VideoPlayer player)
         {
@@ -1060,6 +1107,7 @@ namespace MotionMind.Study
             Act(() => {
                 if (!Protocol.TutorialShown) Protocol.ConfirmTutorial();
                 Log.Append(TutorialPlayed ? "tutorial_replay_completed" : "tutorial_completed", Protocol, Now);
+                Log.Timing("tutorial_playback_completed", "system", Protocol);
                 TutorialPlayed = true;
                 RefreshLabels();
             });
@@ -1070,6 +1118,7 @@ namespace MotionMind.Study
             StopTutorial();
             Act(() => {
                 Log.Append("tutorial_error", Protocol, Now, message);
+                Log.Timing("tutorial_playback_failed", "system", Protocol, message);
                 Error = "Tutorial playback failed: " + message;
                 RefreshLabels();
             });
@@ -1109,6 +1158,8 @@ namespace MotionMind.Study
                 ending = true;
                 try { Log.Append("session_interrupted", Protocol, Now, "Play stopped or scene unloaded; do not treat as complete"); }
                 catch (Exception error) { Debug.LogError("Could not record session interruption: " + error.Message); }
+                try { Log.Timing("session_interrupted", "system", Protocol); }
+                catch (Exception error) { Debug.LogError("Could not record timing interruption: " + error.Message); }
             }
             if (videoTexture != null) { videoTexture.Release(); Destroy(videoTexture); }
         }

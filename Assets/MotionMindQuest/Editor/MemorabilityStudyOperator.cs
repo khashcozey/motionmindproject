@@ -31,6 +31,17 @@ namespace MotionMind.Editor
         string replayFile;
         bool replayPlaying;
         double replayLastStep;
+        static void Click(MemorabilityStudyController study, string flag, Action action, string value = "", string source = "researcher_button")
+        {
+            GestureEvaluation? human = flag.StartsWith("human_evaluation_") &&
+                Enum.TryParse(value, out GestureEvaluation parsed) ? parsed : (GestureEvaluation?)null;
+            bool? ai = flag == "ai_evaluation_correct_clicked" ? true :
+                flag == "ai_evaluation_incorrect_clicked" ? false : (bool?)null;
+            int? actionId = (flag == "individual_action_clicked" || flag == "execute_requested_action_clicked") &&
+                int.TryParse(value, out int selected) ? selected : (int?)null;
+            study.Log.Timing(flag, source, study.Protocol, value, human: human, ai: ai, actionId: actionId);
+            action();
+        }
 
         [MenuItem("Tools/MotionMind/Memorability Study Operator")]
         public static void Open()
@@ -75,8 +86,8 @@ namespace MotionMind.Editor
             if (Event.current.type == EventType.KeyDown && EditorApplication.isPlaying) {
                 var live = UnityEngine.Object.FindObjectOfType<MemorabilityStudyController>();
                 if (live != null && live.Protocol != null) {
-                    if (Event.current.keyCode == recordingStartKey && live.Recording.CanStart) { live.Recording.StartRecording(); Event.current.Use(); }
-                    else if (Event.current.keyCode == recordingStopKey && live.Recording.CanStop) { live.Recording.StopAndSave(); Event.current.Use(); }
+                    if (Event.current.keyCode == recordingStartKey && live.Recording.CanStart) { Click(live, "start_recording_clicked", live.Recording.StartRecording, source: "keyboard_shortcut"); Event.current.Use(); }
+                    else if (Event.current.keyCode == recordingStopKey && live.Recording.CanStop) { Click(live, "stop_recording_clicked", live.Recording.StopAndSave, source: "keyboard_shortcut"); Event.current.Use(); }
                 }
             }
             scroll = EditorGUILayout.BeginScrollView(scroll);
@@ -390,9 +401,9 @@ namespace MotionMind.Editor
             if (!string.IsNullOrEmpty(recording.Error)) EditorGUILayout.HelpBox(recording.Error, MessageType.Error);
             EditorGUILayout.BeginHorizontal();
             using (new EditorGUI.DisabledScope(!recording.CanStart))
-                if (GUILayout.Button("Start Recording (" + recordingStartKey + ")")) recording.StartRecording();
+                if (GUILayout.Button("Start Recording (" + recordingStartKey + ")")) Click(study, "start_recording_clicked", recording.StartRecording);
             using (new EditorGUI.DisabledScope(!recording.CanStop))
-                if (GUILayout.Button("Stop & Save (" + recordingStopKey + ")")) recording.StopAndSave();
+                if (GUILayout.Button("Stop & Save (" + recordingStopKey + ")")) Click(study, "stop_recording_clicked", recording.StopAndSave);
             EditorGUILayout.EndHorizontal();
             EditorGUILayout.BeginHorizontal();
             using (new EditorGUI.DisabledScope(recording.LastSavedFile == null))
@@ -401,14 +412,15 @@ namespace MotionMind.Editor
                 if (GUILayout.Button(study.Log.participantRecordingDirectory == null ? "Open Recording Folder" : "Open Gesture Folder"))
                     EditorUtility.RevealInFinder(recording.RecordingFolder);
             EditorGUILayout.EndHorizontal();
-            if (recording.CanRetrySave && GUILayout.Button("Retry Saving Recording")) recording.RetrySave();
+            if (recording.CanRetrySave && GUILayout.Button("Retry Saving Recording"))
+                Click(study, "retry_saving_recording_clicked", recording.RetrySave);
             using (new EditorGUI.DisabledScope(!recording.CanRetry))
-                if (GUILayout.Button("Record Another Attempt")) recording.RecordAnotherAttempt();
+                if (GUILayout.Button("Record Another Attempt")) Click(study, "record_another_attempt_clicked", recording.RecordAnotherAttempt);
             showRecordingRecovery = EditorGUILayout.Foldout(showRecordingRecovery, "Recording recovery", true);
             if (showRecordingRecovery) {
                 invalidReason = EditorGUILayout.TextField("Invalid reason", invalidReason);
                 using (new EditorGUI.DisabledScope(!recording.CanFlagInvalid || string.IsNullOrWhiteSpace(invalidReason)))
-                    if (GUILayout.Button("Flag Recording as Invalid")) { recording.FlagInvalid(invalidReason); invalidReason = ""; }
+                    if (GUILayout.Button("Flag Recording as Invalid")) { Click(study, "flag_recording_invalid_clicked", () => recording.FlagInvalid(invalidReason), invalidReason); invalidReason = ""; }
             }
             EditorGUILayout.EndVertical();
         }
@@ -519,31 +531,31 @@ namespace MotionMind.Editor
                 (study.ExecutedIntentId == 0 ? "None" : study.ExecutedIntentId + " — " + StudyReferents.DisplayPrompt(study.ExecutedIntentId)) : "Pending");
             if (protocol.Phase == StudyPhase.Training && protocol.Source == GestureSource.UD) {
                 using (new EditorGUI.DisabledScope(!study.CanManualRespond || study.NoGestureCreated))
-                    if (GUILayout.Button("Demonstrate Object Animation")) study.DemonstrateObjectAnimation();
+                    if (GUILayout.Button("Demonstrate Object Animation")) Click(study, "demonstrate_object_animation_clicked", study.DemonstrateObjectAnimation);
                 using (new EditorGUI.DisabledScope(!study.CanManualRespond || study.GestureCreated || study.NoGestureCreated)) {
-                    if (GUILayout.Button("Gesture Created")) study.MarkGestureCreated();
-                    if (GUILayout.Button("No Gesture Created")) study.MarkNoGestureCreated();
+                    if (GUILayout.Button("Gesture Created")) Click(study, "gesture_created_clicked", study.MarkGestureCreated);
+                    if (GUILayout.Button("No Gesture Created")) Click(study, "no_gesture_created_clicked", study.MarkNoGestureCreated);
                 }
                 using (new EditorGUI.DisabledScope(!study.CanManualRespond || !study.GestureCreated))
-                    if (GUILayout.Button("Redefine Gesture")) study.RedefineGesture();
+                    if (GUILayout.Button("Redefine Gesture")) Click(study, "redefine_gesture_clicked", study.RedefineGesture);
             } else if (protocol.Phase != StudyPhase.Recall) {
                 using (new EditorGUI.DisabledScope(!study.CanManualRespond || study.GesturePerformed))
-                    if (GUILayout.Button("Gesture Performed")) study.RecordGesturePerformed();
+                    if (GUILayout.Button("Gesture Performed")) Click(study, "gesture_performed_clicked", study.RecordGesturePerformed);
             } else {
                 using (new EditorGUI.DisabledScope(!study.CanManualRespond || study.Evaluation != null)) {
                     EditorGUILayout.BeginHorizontal();
-                    if (GUILayout.Button("Correct")) study.RecordEvaluation(GestureEvaluation.Correct);
-                    if (GUILayout.Button("Incorrect")) study.RecordEvaluation(GestureEvaluation.Incorrect);
-                    if (GUILayout.Button("Ambiguous")) study.RecordEvaluation(GestureEvaluation.Ambiguous);
-                    if (GUILayout.Button("No Gesture")) study.RecordEvaluation(GestureEvaluation.NoGesture);
+                    if (GUILayout.Button("Correct")) Click(study, "human_evaluation_correct_clicked", () => study.RecordEvaluation(GestureEvaluation.Correct), "Correct");
+                    if (GUILayout.Button("Incorrect")) Click(study, "human_evaluation_incorrect_clicked", () => study.RecordEvaluation(GestureEvaluation.Incorrect), "Incorrect");
+                    if (GUILayout.Button("Ambiguous")) Click(study, "human_evaluation_ambiguous_clicked", () => study.RecordEvaluation(GestureEvaluation.Ambiguous), "Ambiguous");
+                    if (GUILayout.Button("No Gesture")) Click(study, "human_evaluation_no_gesture_clicked", () => study.RecordEvaluation(GestureEvaluation.NoGesture), "NoGesture");
                     EditorGUILayout.EndHorizontal();
                 }
                 if (study.NeedsLlmRecallFeedback) {
                     EditorGUILayout.HelpBox("Review the saved clip in ChatGPT. Ask it to pick one of the 22 gestures, then compare its answer with the requested action.", MessageType.Info);
                     using (new EditorGUI.DisabledScope(!study.CanShowLlmRecallFeedback)) {
                         EditorGUILayout.BeginHorizontal();
-                        if (GUILayout.Button("AI Correct")) study.ShowLlmRecallFeedback(true);
-                        if (GUILayout.Button("AI Incorrect")) study.ShowLlmRecallFeedback(false);
+                        if (GUILayout.Button("AI Correct")) Click(study, "ai_evaluation_correct_clicked", () => study.ShowLlmRecallFeedback(true), "Correct");
+                        if (GUILayout.Button("AI Incorrect")) Click(study, "ai_evaluation_incorrect_clicked", () => study.ShowLlmRecallFeedback(false), "Incorrect");
                         EditorGUILayout.EndHorizontal();
                     }
                 } else if (study.LlmRecallCorrect.HasValue) {
@@ -555,9 +567,9 @@ namespace MotionMind.Editor
             if (showResponseControls && (protocol.Phase != StudyPhase.Recall || protocol.configuration.condition != "assisted" || study.ManualLlm.Skipped)) {
                 if (study.ManualLlm.Skipped) EditorGUILayout.LabelField("After skipped assistance — choose the object response", EditorStyles.miniBoldLabel);
                 using (new EditorGUI.DisabledScope(!study.CanManualRespond || !study.CanExecuteObjectAction))
-                    if (GUILayout.Button("Execute Requested Action")) study.ExecuteManualAction(protocol.ReferentId);
+                    if (GUILayout.Button("Execute Requested Action")) Click(study, "execute_requested_action_clicked", () => study.ExecuteManualAction(protocol.ReferentId), protocol.ReferentId.ToString());
                 using (new EditorGUI.DisabledScope(!study.CanManualRespond || !study.CanChooseObjectResponse))
-                    if (GUILayout.Button("No Object Response")) study.NoObjectResponse();
+                    if (GUILayout.Button("No Object Response")) Click(study, "no_object_response_clicked", study.NoObjectResponse);
             }
 
             if (showResponseControls && protocol.Phase == StudyPhase.Recall && protocol.configuration.condition != "assisted")
@@ -572,14 +584,14 @@ namespace MotionMind.Editor
                     int actionId = id;
                     using (new EditorGUI.DisabledScope(!study.CanManualRespond || !study.CanExecuteObjectAction || study.ManualLlm.BlocksAdvance))
                         if (GUILayout.Button(id + " — " + StudyReferents.DisplayPrompt(id), GUILayout.MinWidth(250)))
-                            study.ExecuteManualAction(actionId);
+                            Click(study, "individual_action_clicked", () => study.ExecuteManualAction(actionId), actionId.ToString());
                     GUI.backgroundColor = previous;
                     if (column % 2 == 0) EditorGUILayout.EndHorizontal();
                 }
                 if (column % 2 != 0) EditorGUILayout.EndHorizontal();
             }
             using (new EditorGUI.DisabledScope(!study.CanResetObjects))
-                if (GUILayout.Button("Reset Objects")) study.ResetObjects();
+                if (GUILayout.Button("Reset Objects")) Click(study, "reset_objects_clicked", study.ResetObjects);
             if (study.AnimationPending && !study.CanResetObjects && !study.CanAdvanceTrial)
                 EditorGUILayout.HelpBox("Waiting for the object animation to finish before the next cue.", MessageType.Info);
             EditorGUILayout.EndVertical();
@@ -726,6 +738,12 @@ namespace MotionMind.Editor
             EditorGUILayout.LabelField(protocol.configuration.pilot ? "PILOT SESSION" : "MEASURED SESSION", EditorStyles.boldLabel);
             EditorGUILayout.LabelField(protocol.configuration.participantId + "  •  " + protocol.BlockLabel + "  •  " + protocol.Phase +
                 (protocol.HasTrial ? "  •  Trial " + (protocol.TrialIndex + 1) + "/22" : ""), EditorStyles.largeLabel);
+            var elapsed = study.Log.SessionElapsed;
+            EditorGUILayout.LabelField("Session timer", string.Format("{0:00}:{1:00}:{2:00}.{3:000}",
+                (int)elapsed.TotalHours, elapsed.Minutes, elapsed.Seconds, elapsed.Milliseconds));
+            EditorGUILayout.LabelField("Timing", protocol.configuration.participantId + " • " + protocol.BlockLabel + " • " + protocol.Phase +
+                (protocol.HasTrial ? " • " + (protocol.TrialIndex + 1) : "") + " • " + study.Log.TimingStatus);
+            EditorGUILayout.LabelField("Last timing event", study.Log.LastTimingEvent + "  " + study.Log.LastTimingUtc);
             if (protocol.Paused) EditorGUILayout.HelpBox("Session paused. Resume after the interruption is resolved.", MessageType.Warning);
             if (!study.HeadTracked) EditorGUILayout.HelpBox("Headset tracking unavailable. Participant actions are paused.", MessageType.Warning);
             else if (!study.HeadsetHasInputFocus)
@@ -752,10 +770,10 @@ namespace MotionMind.Editor
                         using (new EditorGUI.DisabledScope(protocol.Paused || !study.HeadsetReady)) {
                             if (!protocol.TutorialShown || study.TutorialPlayed) {
                                 if (GUILayout.Button(study.TutorialPlayed ? "Replay gesture video" : "Play assigned gesture tutorial"))
-                                    study.PlayTutorial();
+                                    Click(study, study.TutorialPlayed ? "replay_gesture_video_clicked" : "play_assigned_gesture_tutorial_clicked", study.PlayTutorial);
                             }
                             if (protocol.configuration.pilot && !protocol.TutorialShown && GUILayout.Button("PILOT ONLY: use tutorial placeholder"))
-                                study.ConfirmPilotTutorial();
+                                Click(study, "pilot_tutorial_placeholder_clicked", study.ConfirmPilotTutorial);
                         }
                     }
                 } else {
@@ -769,34 +787,37 @@ namespace MotionMind.Editor
                 }
                 EditorGUILayout.Space();
                 using (new EditorGUI.DisabledScope(!study.CanAdvanceTrial || study.ManualLlm.BlocksAdvance))
-                    if (GUILayout.Button(protocol.IsTutorialTraining ? "Begin reinforcement (Up arrow)" : "Next phase / cue (Up arrow)", GUILayout.Height(32))) study.Next();
+                    if (GUILayout.Button(protocol.IsTutorialTraining ? "Begin reinforcement (Up arrow)" : "Next phase / cue (Up arrow)", GUILayout.Height(32)))
+                        Click(study, protocol.IsTutorialTraining ? "begin_reinforcement_clicked" : "next_cue_clicked", study.Next);
                 if (protocol.CanSkipToRecall)
                     using (new EditorGUI.DisabledScope(!study.CanSkipToRecall))
-                        if (GUILayout.Button("Skip to Test")) study.SkipToRecall();
+                        if (GUILayout.Button("Skip to Test")) Click(study, "skip_to_test_clicked", study.SkipToRecall);
             }
             else if (protocol.Phase == StudyPhase.Drawing) {
                 double remaining = protocol.DrawingRemaining(study.Now);
                 EditorGUILayout.HelpBox("Headset off: participant draws their favourite animal. Remaining: " + Math.Ceiling(remaining) + " seconds. Pausing does not stop the retention interval.", MessageType.Info);
                 using (new EditorGUI.DisabledScope(protocol.Paused || remaining > 0))
-                    if (GUILayout.Button("Drawing complete → show recall instructions")) study.Next();
+                    if (GUILayout.Button("Drawing complete → show recall instructions")) Click(study, "drawing_complete_clicked", study.Next);
             }
             else if (protocol.Phase == StudyPhase.RecallInstructions || protocol.Phase == StudyPhase.BetweenBlocks) {
                 using (new EditorGUI.DisabledScope(protocol.Paused || !study.HeadsetReady))
                     if (GUILayout.Button(protocol.Phase == StudyPhase.RecallInstructions ? "Instructions read aloud / questions answered → begin recall" :
-                        "Begin " + protocol.blocks[protocol.BlockIndex + 1].Label + " block")) study.Next();
+                        "Begin " + protocol.blocks[protocol.BlockIndex + 1].Label + " block"))
+                        Click(study, protocol.Phase == StudyPhase.RecallInstructions ? "begin_recall_clicked" : "begin_next_block_clicked", study.Next);
             }
             if (protocol.Phase == StudyPhase.Completed || protocol.Phase == StudyPhase.Aborted) {
                 EditorGUILayout.HelpBox("Session ended. Preserve the session folder and external recording. Code recall-coding.csv against each participant's learned/created gestures. Stop and restart Play for another participant.", MessageType.Info);
                 return;
             }
             using (new EditorGUI.DisabledScope(protocol.Paused && !study.HeadsetReady))
-                if (GUILayout.Button(protocol.Paused ? "Resume session" : "Pause session")) study.TogglePause();
+                if (GUILayout.Button(protocol.Paused ? "Resume session" : "Pause session"))
+                    Click(study, protocol.Paused ? "resume_session_clicked" : "pause_session_clicked", study.TogglePause);
             note = EditorGUILayout.TextField("Researcher note", note);
-            if (GUILayout.Button("Record note / video synchronization marker")) { study.AddNote(note); note = ""; }
+            if (GUILayout.Button("Record note / video synchronization marker")) { Click(study, "record_note_clicked", () => study.AddNote(note), note); note = ""; }
             if (GUILayout.Button("Abort session"))
                 if (EditorUtility.DisplayDialog("End this session?",
                     "This will stop and save any confirmed study recording, retain existing records, and mark the session aborted.",
-                    "Abort", "Continue")) study.Abort();
+                    "Abort", "Continue")) Click(study, "abort_session_clicked", study.Abort);
         }
     }
 }
