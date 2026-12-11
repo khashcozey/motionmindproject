@@ -90,6 +90,11 @@ The supplied ED files for **Destroy yellow cube** (referent 16, `3_destroyED.mp4
 and **Select yellow cube** (referent 17, `5_selectED.mp4`) contain identical footage.
 Confirm the intended demonstrations for these two commands before collecting measured ED trials.
 
+Researcher review found that the supplied ED vertical-movement filenames describe the
+opposite gestures in their footage. The manifest therefore assigns `14_move_downED.mp4`
+to **Move yellow cube up** (referent 3) and `13_move_upED.mp4` to **Move yellow cube down**
+(referent 4). This applies to ED and ED-LLM; the participant cue text and XD videos are unchanged.
+
 To use a different set, copy `StudyMaterials.example.json`, fill in its provenance
 and tutorial entries, and choose **Select tutorial manifest** in the operator.
 Relative video paths resolve from the manifest's folder.

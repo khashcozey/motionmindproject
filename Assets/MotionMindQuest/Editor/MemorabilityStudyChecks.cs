@@ -81,7 +81,10 @@ namespace MotionMind.Editor
                     string path = materials.VideoPath(tutorial);
                     string filename = Path.GetFileNameWithoutExtension(path);
                     string action = filename.Substring(filename.IndexOf('_') + 1);
-                    Check(action == actionsByReferent[id - 1] + source && new FileInfo(path).Length > 0,
+                    // Researcher review found that these two ED files contain the opposite vertical gestures.
+                    string expectedAction = source == GestureSource.ED && id == 3 ? "move_down" :
+                        source == GestureSource.ED && id == 4 ? "move_up" : actionsByReferent[id - 1];
+                    Check(action == expectedAction + source && new FileInfo(path).Length > 0,
                         "Check the bundled video for " + source + " " + StudyReferents.DisplayPrompt(id));
                 }
             }
