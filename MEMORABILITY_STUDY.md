@@ -90,6 +90,11 @@ The supplied ED files for **Destroy yellow cube** (referent 16, `3_destroyED.mp4
 and **Select yellow cube** (referent 17, `5_selectED.mp4`) contain identical footage.
 Confirm the intended demonstrations for these two commands before collecting measured ED trials.
 
+Researcher headset review identified reversed object-animation directions for the four
+XD rotation cues: **Spin yellow cube left/right** and **Rotate yellow cube up/down**.
+The XD and XD-LLM object responses use the opposite yaw/pitch clips for referents 9–12.
+The written cues, tutorial videos, and ED/UD object responses are unchanged.
+
 Researcher review found that the supplied ED vertical-movement filenames describe the
 opposite gestures in their footage. The manifest therefore assigns `14_move_downED.mp4`
 to **Move yellow cube up** (referent 3) and `13_move_upED.mp4` to **Move yellow cube down**

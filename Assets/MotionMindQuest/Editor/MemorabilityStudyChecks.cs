@@ -179,6 +179,13 @@ namespace MotionMind.Editor
 
         static void CheckMotionClips()
         {
+            for (int id = 1; id <= StudyReferents.Prompts.Length; id++) {
+                int expectedXd = id == 9 ? 10 : id == 10 ? 9 : id == 11 ? 12 : id == 12 ? 11 : id;
+                Check(StudyReferents.CubeAnimationReferent(GestureSource.XD, id) == expectedXd &&
+                    StudyReferents.CubeAnimationReferent(GestureSource.ED, id) == id &&
+                    StudyReferents.CubeAnimationReferent(GestureSource.UD, id) == id,
+                    "XD rotation correction must preserve every other object-response mapping.");
+            }
             var sample = new GameObject("Animation check");
             try {
                 var movements = new[] { new Vector3(3, 0, 0), new Vector3(-4.4f, 0, 0),

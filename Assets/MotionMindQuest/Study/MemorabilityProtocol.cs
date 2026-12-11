@@ -225,6 +225,12 @@ namespace MotionMind.Study
             _ => Prompts[id - 1]
         };
 
+        // Researcher headset review found the four yaw/pitch object responses reversed in XD.
+        // ED and UD retain their existing responses; the XD-LLM block shares the XD source.
+        public static int CubeAnimationReferent(GestureSource source, int requestedId) => source == GestureSource.XD ? requestedId switch {
+            9 => 10, 10 => 9, 11 => 12, 12 => 11, _ => requestedId
+        } : requestedId;
+
         public static readonly string[] CubeTriggers = {
             "MoveToRight", "MoveToLeft", "MoveUp", "MoveDown", "MoveTowards", "MoveAway", "RollClockwise", "RollCounterClockwise",
             "YawLeft", "YawRight", "PitchUp", "PitchDown", "Enlarge", "Shrink", "Create", "Destory", "Select",
