@@ -715,12 +715,13 @@ namespace MotionMind.Study
                 sphere.GetComponent<Renderer>().enabled = true;
             }
             cube.ResetTrigger("BackToIdle");
-            cube.SetTrigger(StudyReferents.CubeTriggers[intentId - 1]);
+            int cubeAnimationId = StudyReferents.CubeAnimationReferent(Protocol.Source, intentId);
+            cube.SetTrigger(StudyReferents.CubeTriggers[cubeAnimationId - 1]);
             if (intentId >= 18) {
                 sphere.ResetTrigger("BackSphereIdle");
                 sphere.SetTrigger(StudyReferents.SphereTriggers[intentId - 18]);
             }
-            cubeActionClip = StudyReferents.CubeClipNames[intentId - 1];
+            cubeActionClip = StudyReferents.CubeClipNames[cubeAnimationId - 1];
             sphereActionClip = intentId >= 18 ? StudyReferents.SphereClipNames[intentId - 18] : null;
             animationMinimumSeconds = Math.Max(ClipLength(cube, cubeActionClip), ClipLength(sphere, sphereActionClip));
             cubeActionSeen = sphereActionSeen = false;

@@ -1,5 +1,5 @@
 {
-  "provenance": "The researcher supplied the ED-elicitation-defined-gesture-videos and XD-expert-defined-gesture-videos collections. Action names in the supplied filenames identify the study commands. The descriptions label each demonstration with its study cue. The videos show the gestures themselves.",
+  "provenance": "The researcher supplied the ED-elicitation-defined-gesture-videos and XD-expert-defined-gesture-videos collections. The descriptions label each demonstration with its study cue. Researcher review found that the ED move-up and move-down footage is opposite to its supplied filenames, so their manifest assignments were exchanged. Other assignments use the supplied action filenames.",
   "tutorials": [
     {
       "source": "ED",
@@ -17,13 +17,13 @@
       "source": "ED",
       "referentId": 3,
       "description": "Elicitation-defined gesture demonstrated for the cue \"Move yellow cube up\".",
-      "video": "StudyMaterials/ED/13_move_upED.mp4"
+      "video": "StudyMaterials/ED/14_move_downED.mp4"
     },
     {
       "source": "ED",
       "referentId": 4,
       "description": "Elicitation-defined gesture demonstrated for the cue \"Move yellow cube down\".",
-      "video": "StudyMaterials/ED/14_move_downED.mp4"
+      "video": "StudyMaterials/ED/13_move_upED.mp4"
     },
     {
       "source": "ED",

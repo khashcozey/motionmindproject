@@ -81,7 +81,10 @@ namespace MotionMind.Editor
                     string path = materials.VideoPath(tutorial);
                     string filename = Path.GetFileNameWithoutExtension(path);
                     string action = filename.Substring(filename.IndexOf('_') + 1);
-                    Check(action == actionsByReferent[id - 1] + source && new FileInfo(path).Length > 0,
+                    // Researcher review found that these two ED files contain the opposite vertical gestures.
+                    string expectedAction = source == GestureSource.ED && id == 3 ? "move_down" :
+                        source == GestureSource.ED && id == 4 ? "move_up" : actionsByReferent[id - 1];
+                    Check(action == expectedAction + source && new FileInfo(path).Length > 0,
                         "Check the bundled video for " + source + " " + StudyReferents.DisplayPrompt(id));
                 }
             }
@@ -176,6 +179,13 @@ namespace MotionMind.Editor
 
         static void CheckMotionClips()
         {
+            for (int id = 1; id <= StudyReferents.Prompts.Length; id++) {
+                int expectedXd = id == 9 ? 10 : id == 10 ? 9 : id == 11 ? 12 : id == 12 ? 11 : id;
+                Check(StudyReferents.CubeAnimationReferent(GestureSource.XD, id) == expectedXd &&
+                    StudyReferents.CubeAnimationReferent(GestureSource.ED, id) == id &&
+                    StudyReferents.CubeAnimationReferent(GestureSource.UD, id) == id,
+                    "XD rotation correction must preserve every other object-response mapping.");
+            }
             var sample = new GameObject("Animation check");
             try {
                 var movements = new[] { new Vector3(3, 0, 0), new Vector3(-4.4f, 0, 0),
