@@ -195,16 +195,27 @@ under the same research directory. The default research directory is
 `Application.persistentDataPath/MemorabilitySessions`.
 
 - `session.json`: participant label, pilot flag, group, seed, actual learning/recall
-  orders, recording reference, materials provenance/hash, versions, and adaptations.
+  orders, block folder names in study order, recording reference, materials
+  provenance/hash, versions, and adaptations.
+- `materials-manifest.json`: an exact copy of the supplied manifest when one is used.
+  Its raw file SHA-256 matches the hash in session metadata. Retain the media separately.
+
+Each block gets a folder such as `Block_01_ED` or `Block_04_ED-LLM` inside the
+session. The number follows the participant's assigned order. The app creates
+each folder when its block starts and writes events as they happen. Use **Open
+current block logs** under **Session details and files** to find the active folder.
+
 - `events.csv`: fixed 13-column UTF-8 CSV with UTC timestamps and unscaled elapsed time,
   phase, source, block, referent, trial index, event, and notes. Quoted commas/newlines
   and computer locales do not change its column structure. `gesture_evaluated` records
   the human score and `llm_recall_feedback` records whether ChatGPT matched the cue.
-- `materials-manifest.json`: an exact copy of the supplied manifest when one is used;
-  its raw file SHA-256 matches the hash in session metadata. Retain the media separately.
+- `timing-events.csv`: timestamped event markers, including `block_completed`.
+  Elapsed time and sequence numbers continue across blocks within the session.
+- `woz-events.csv`: gesture assessments and researcher-triggered responses.
 - `recordings.csv`: recording attempts and paths relative to the session directory.
-- `recall-coding.csv`: 132 rows, one per block and referent, with blank scores and coder
-  fields. The block label identifies the regular or LLM block.
+- `manual-llm-events.csv` and `ai-events-v1.jsonl`: manual and automatic assistance
+  audit trails when those workflows are used.
+- `recall-coding.csv`: 22 rows for that block's referents, with blank scores and coder fields.
 
 Match event markers to the external video using the session/recording reference and
 recorded synchronization notes. In ED/XD training, `tutorial_completed` in
@@ -299,7 +310,7 @@ Meta references: [Unity camera setup](https://developers.meta.com/vr/documentati
 
 ### Six-block storage check
 
-Start a pilot with a new participant ID. Use **Open participant recordings** under **Session details and files** to check the six block folders. During reinforcement, use **Open Gesture Folder** to verify that the folder name matches the cue. Save a clip and verify its phase and attempt in the filename and its path in the session's `recordings.csv`. Repeat in an `-LLM` block and use its locally saved clips for manual upload.
+Start a pilot with a new participant ID. Use **Open participant recordings** under **Session details and files** to check the six recording folders. During reinforcement, use **Open Gesture Folder** to verify that the folder name matches the cue. Save a clip and verify its phase and attempt in the filename and its path in the current block's `recordings.csv`. Repeat in an `-LLM` block and use its locally saved clips for manual upload.
 
 ## Legacy assisted-session validation
 

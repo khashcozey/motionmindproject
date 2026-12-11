@@ -77,6 +77,9 @@ namespace MotionMind.Study
         readonly string participant;
         readonly bool pilot;
         readonly double startedAt;
+        readonly MemorabilityProtocol sessionProtocol;
+        readonly string[] blockFolderNames;
+        readonly bool[] initializedBlocks;
         readonly Stopwatch sessionClock = new Stopwatch();
         long previousTimingMs;
         int timingSequence;
@@ -90,13 +93,14 @@ namespace MotionMind.Study
         [Serializable]
         class Manifest
         {
-            public int schemaVersion = 1;
+            public int schemaVersion = 2;
             public string sessionId, startedUtc, unityVersion, applicationVersion, device, responseMethod, paperDoi;
             public string materialsSha256, materialsProvenance, orderMethod, tutorialPresentation;
             public string participantRecordingsRelativePath;
             public string gestureSourceCodes = "ED=0;UD=1;XD=2";
             public StudyConfiguration configuration;
             public BlockSchedule[] blocks;
+            public string[] blockLogDirectories;
             public string[] deviations;
         }
 
@@ -107,6 +111,10 @@ namespace MotionMind.Study
             participant = protocol.configuration.participantId;
             pilot = protocol.configuration.pilot;
             startedAt = now;
+            sessionProtocol = protocol;
+            blockFolderNames = protocol.blocks.Select((block, index) =>
+                "Block_" + (index + 1).ToString("D2", Invariant) + "_" + block.Label).ToArray();
+            initializedBlocks = new bool[blockFolderNames.Length];
             sessionId = DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffZ", Invariant) + "_" + Guid.NewGuid().ToString("N");
             directory = Path.Combine(outputRoot ?? Path.Combine(Application.persistentDataPath, "MemorabilitySessions"),
                 outputRoot == null ? sessionId : "Session_" + sessionId);
@@ -120,7 +128,7 @@ namespace MotionMind.Study
                 orderMethod = "Seeded Fisher-Yates; independently shuffled learning and recall orders per block",
                 participantRecordingsRelativePath = participantRecordingDirectory == null ? "" : Path.GetRelativePath(directory, participantRecordingDirectory),
                 tutorialPresentation = "ED/XD training presents the assigned video in the headset. The first gesture response is during reinforcement. UD training uses participant-created gestures.",
-                configuration = protocol.configuration, blocks = protocol.blocks,
+                configuration = protocol.configuration, blocks = protocol.blocks, blockLogDirectories = blockFolderNames,
                 deviations = new[] { "Quest 3 video passthrough replaces HoloLens 2 optical see-through",
                     "Within-block randomization and tutorial presentation require confirmation with the authors",
                     protocol.configuration.includeLlmBlocks ? "Three regular blocks and three matching LLM blocks for manual video review, ordered by group" :
@@ -129,21 +137,38 @@ namespace MotionMind.Study
             File.WriteAllText(Path.Combine(directory, "session.json"), JsonUtility.ToJson(manifest, true), new UTF8Encoding(false));
             if (materials?.originalBytes != null)
                 File.WriteAllBytes(Path.Combine(directory, "materials-manifest.json"), materials.originalBytes);
-            File.WriteAllText(Path.Combine(directory, "events.csv"),
-                "sequence,session_id,participant_id,pilot,timestamp_utc,elapsed_seconds,block,source,phase,trial_index,referent_id,event,note\n", new UTF8Encoding(false));
-            File.WriteAllText(Path.Combine(directory, "woz-events.csv"),
-                "session_id,participant_id,timestamp_utc,elapsed_seconds,block,source,phase,trial_index,event,requested_action_id,gesture_evaluation,attempt_status,executed_action_id\n", new UTF8Encoding(false));
-            File.WriteAllText(Path.Combine(directory, "manual-llm-events.csv"),
-                "timestamp_utc,event,participant_id,session_id,run_id,condition,gesture_set,block,phase,trial,requested_referent_id,recording_id,prepared_path,human_evaluation,predicted_id,predicted_action,confidence,model_label,detail\n", new UTF8Encoding(false));
-            File.WriteAllText(Path.Combine(directory, "recordings.csv"),
-                "recording_id,participant_id,session_id,run_id,condition,source,block,phase,trial_number,referent_id,attempt_number,attempt_id,event,timestamp_utc,start_requested_utc,started_utc,stop_requested_utc,stopped_utc,duration_seconds,file_size,original_obs_path,session_relative_path,status,validity,error\n", new UTF8Encoding(false));
-            File.WriteAllText(Path.Combine(directory, "timing-events.csv"),
-                "event_sequence,participant_id,session_id,pilot,group,block_number,block_label,gesture_source,llm_enabled,phase,trial_index,referent_id,gesture_name,attempt_number,attempt_id,recording_id,event_flag,event_source,event_value,timestamp_utc,elapsed_ms,elapsed_seconds,delta_ms,human_evaluation,ai_evaluation,executed_action_id,recording_path,notes\n", new UTF8Encoding(false));
-            WriteCodingTemplate(protocol);
+            InitializeBlock(protocol.BlockIndex + 1);
             sessionClock.Start();
             Timing("session_started", "system", protocol);
             Append("session_started", protocol, now);
         }
+
+        public string BlockDirectory(int blockNumber) => Path.Combine(directory, blockFolderNames[blockNumber - 1]);
+
+        string InitializeBlock(int blockNumber)
+        {
+            int blockIndex = blockNumber - 1;
+            string folder = BlockDirectory(blockNumber);
+            if (initializedBlocks[blockIndex]) return folder;
+
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "events.csv"),
+                "sequence,session_id,participant_id,pilot,timestamp_utc,elapsed_seconds,block,source,phase,trial_index,referent_id,event,note\n", new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(folder, "woz-events.csv"),
+                "session_id,participant_id,timestamp_utc,elapsed_seconds,block,source,phase,trial_index,event,requested_action_id,gesture_evaluation,attempt_status,executed_action_id\n", new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(folder, "manual-llm-events.csv"),
+                "timestamp_utc,event,participant_id,session_id,run_id,condition,gesture_set,block,phase,trial,requested_referent_id,recording_id,prepared_path,human_evaluation,predicted_id,predicted_action,confidence,model_label,detail\n", new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(folder, "recordings.csv"),
+                "recording_id,participant_id,session_id,run_id,condition,source,block,phase,trial_number,referent_id,attempt_number,attempt_id,event,timestamp_utc,start_requested_utc,started_utc,stop_requested_utc,stopped_utc,duration_seconds,file_size,original_obs_path,session_relative_path,status,validity,error\n", new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(folder, "timing-events.csv"),
+                "event_sequence,participant_id,session_id,pilot,group,block_number,block_label,gesture_source,llm_enabled,phase,trial_index,referent_id,gesture_name,attempt_number,attempt_id,recording_id,event_flag,event_source,event_value,timestamp_utc,elapsed_ms,elapsed_seconds,delta_ms,human_evaluation,ai_evaluation,executed_action_id,recording_path,notes\n", new UTF8Encoding(false));
+            WriteCodingTemplate(folder, sessionProtocol.blocks[blockIndex]);
+            initializedBlocks[blockIndex] = true;
+            return folder;
+        }
+
+        void AppendBlockLog(int blockNumber, string filename, string row) =>
+            File.AppendAllText(Path.Combine(InitializeBlock(blockNumber), filename), row, new UTF8Encoding(false));
 
         // All timing rows use this single session clock. Snapshot before formatting or disk I/O.
         public void Timing(string flag, string source, MemorabilityProtocol protocol, string value = "",
@@ -166,7 +191,7 @@ namespace MotionMind.Study
                 actionId.HasValue ? actionId.Value.ToString(Invariant) : "", recording?.relativePath ?? "", notes ?? ""
             };
             try {
-                File.AppendAllText(Path.Combine(directory, "timing-events.csv"), Row(fields), new UTF8Encoding(false));
+                AppendBlockLog(protocol.BlockIndex + 1, "timing-events.csv", Row(fields));
                 previousTimingMs = ms;
                 LastTimingEvent = flag; LastTimingUtc = utc; TimingStatus = "Saved";
                 if (flag == "session_completed" || flag == "session_aborted" || flag == "session_interrupted")
@@ -184,7 +209,7 @@ namespace MotionMind.Study
                 (protocol.BlockIndex + 1).ToString(Invariant), protocol.Source.ToString(), protocol.Phase.ToString(),
                 protocol.HasTrial ? (protocol.TrialIndex + 1).ToString(Invariant) : "",
                 protocol.HasTrial ? protocol.ReferentId.ToString(Invariant) : "", eventName, note };
-            File.AppendAllText(Path.Combine(directory, "events.csv"), Row(fields), new UTF8Encoding(false));
+            AppendBlockLog(protocol.BlockIndex + 1, "events.csv", Row(fields));
         }
 
         public void AppendWoZ(string eventName, MemorabilityProtocol protocol, double now, GestureEvaluation? evaluation, int executedId, string attemptStatus = null)
@@ -195,7 +220,7 @@ namespace MotionMind.Study
                 (protocol.TrialIndex + 1).ToString(Invariant), eventName, protocol.ReferentId.ToString(Invariant),
                 evaluation?.ToString() ?? "", attemptStatus ?? (evaluation == null ? "" : evaluation == GestureEvaluation.NoGesture ? "not_attempted" : "attempted"),
                 executedId == 0 ? "" : executedId.ToString(Invariant) };
-            File.AppendAllText(Path.Combine(directory, "woz-events.csv"), Row(fields), new UTF8Encoding(false));
+            AppendBlockLog(protocol.BlockIndex + 1, "woz-events.csv", Row(fields));
         }
 
         public void AppendRecording(string eventName, GestureRecordingRecord record)
@@ -207,23 +232,29 @@ namespace MotionMind.Study
                 record.startRequestedUtc, record.startedUtc, record.stopRequestedUtc, record.stoppedUtc,
                 record.durationSeconds.ToString("F3", Invariant), record.fileSize.ToString(Invariant),
                 record.originalObsPath, record.relativePath, record.status, record.validity, record.error };
-            File.AppendAllText(Path.Combine(directory, "recordings.csv"), Row(fields), new UTF8Encoding(false));
+            AppendBlockLog(record.block, "recordings.csv", Row(fields));
         }
 
-        void WriteCodingTemplate(MemorabilityProtocol protocol)
+        public void AppendManualLlm(int blockNumber, string[] fields) =>
+            AppendBlockLog(blockNumber, "manual-llm-events.csv", Row(fields));
+
+        public void AppendAiAudit(AiAudit item) =>
+            AppendBlockLog(item.block, "ai-events-v1.jsonl", JsonUtility.ToJson(item) + "\n");
+
+        void WriteCodingTemplate(string folder, BlockSchedule block)
         {
-            bool includeBlock = protocol.configuration.includeLlmBlocks;
+            var configuration = sessionProtocol.configuration;
+            bool includeBlock = configuration.includeLlmBlocks;
             var csv = new StringBuilder("session_id,participant_id,pilot,source,referent_id,learning_index,recall_index,recording_reference,strict_score,relaxed_score,coder_id,notes");
             csv.Append(includeBlock ? ",block_label\n" : "\n");
-            foreach (var block in protocol.blocks)
-            for (int referent = 1; referent <= 22; referent++) {
+            foreach (int referent in block.learningOrder.OrderBy(referent => referent)) {
                 var fields = new[] { sessionId, participant, pilot ? "true" : "false", block.source.ToString(), referent.ToString(Invariant),
                     (Array.IndexOf(block.learningOrder, referent) + 1).ToString(Invariant),
                     (Array.IndexOf(block.recallOrder, referent) + 1).ToString(Invariant),
-                    protocol.configuration.recordingReference, "", "", "", "" };
+                    configuration.recordingReference, "", "", "", "" };
                 csv.Append(Row(includeBlock ? fields.Append(block.Label).ToArray() : fields));
             }
-            File.WriteAllText(Path.Combine(directory, "recall-coding.csv"), csv.ToString(), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(folder, "recall-coding.csv"), csv.ToString(), new UTF8Encoding(false));
         }
 
         static string Row(string[] fields) => string.Join(",", fields.Select(value => "\"" + (value ?? "").Replace("\"", "\"\"") + "\"")) + "\n";

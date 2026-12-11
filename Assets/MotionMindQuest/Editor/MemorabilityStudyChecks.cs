@@ -369,40 +369,66 @@ namespace MotionMind.Editor
                     participantId = "P,\"07/é", recordingReference = "recording,07.mp4", includeLlmBlocks = false
                 });
                 var log = new MemorabilitySessionLog(protocol, null, 10, root);
+                string firstBlock = log.BlockDirectory(1);
                 log.Append("researcher_note", protocol, 10.125, "quoted \"note\", with\na newline");
-                var rows = ReadCsv(Path.Combine(log.directory, "events.csv"));
+                var rows = ReadCsv(Path.Combine(firstBlock, "events.csv"));
                 Check(rows.Count == 3 && rows.All(row => row.Length == 13), "CSV must preserve a multiline quoted field without corrupting rows.");
                 Check(rows[2][2] == "P,\"07/é" && rows[2][12] == "quoted \"note\", with\na newline", "CSV text must round-trip intact.");
                 Check(rows[2][5] == "0.125000", "CSV numbers must be locale-independent.");
                 Check(rows[2][3] == "true", "Pilot events must be explicitly identified.");
-                var coding = ReadCsv(Path.Combine(log.directory, "recall-coding.csv"));
-                Check(coding.Count == 67 && coding.Skip(1).All(row => row.Length == 12 && row[8] == "" && row[9] == ""), "Coding export must contain 66 recall rows with blank scores, not invented correctness.");
+                var coding = ReadCsv(Path.Combine(firstBlock, "recall-coding.csv"));
+                Check(coding.Count == 23 && coding.Skip(1).All(row => row.Length == 12 && row[8] == "" && row[9] == ""), "Each block coding export must contain 22 recall rows with blank scores.");
                 var recording = new GestureRecordingRecord { recordingId = "rec1", participantId = protocol.configuration.participantId,
                     sessionId = log.sessionId, runId = "run1", condition = "baseline", source = "UD", phase = "Training",
                     block = 1, trial = 1, referentId = 18, attemptNumber = 1, attemptId = "attempt1",
                     originalObsPath = "C:/OBS/original.mkv", relativePath = "Recordings/UD/Training/example.mkv", status = "saved" };
                 log.AppendRecording("saved", recording);
-                var recordingRows = ReadCsv(Path.Combine(log.directory, "recordings.csv"));
+                var recordingRows = ReadCsv(Path.Combine(firstBlock, "recordings.csv"));
                 Check(recordingRows.Count == 2 && recordingRows.All(row => row.Length == 25) &&
                     recordingRows[1][0] == "rec1" && recordingRows[1][21].Contains("Recordings/UD/Training"),
                     "Recording CSV must preserve the locked attempt and session-relative path.");
                 log.AppendWoZ("gesture_evaluated", protocol, 10.25, GestureEvaluation.Incorrect, 0);
                 log.AppendWoZ("action_executed", protocol, 10.5, GestureEvaluation.Incorrect, 2);
-                var woz = ReadCsv(Path.Combine(log.directory, "woz-events.csv"));
+                var woz = ReadCsv(Path.Combine(firstBlock, "woz-events.csv"));
                 Check(woz.Count == 3 && woz.All(row => row.Length == 13), "WoZ events must have separate fixed columns.");
                 Check(woz[1][9] == protocol.ReferentId.ToString() && woz[1][10] == "Incorrect" && woz[1][11] == "attempted" && woz[1][12] == "" &&
                     woz[2][12] == "2", "Requested action, evaluation, attempt, and executed action must be independent.");
                 var other = new MemorabilitySessionLog(protocol, null, 10, root);
-                Check(other.directory != log.directory && ReadCsv(Path.Combine(log.directory, "events.csv")).Count == 3, "Repeated participant labels must not merge or overwrite sessions.");
+                Check(other.directory != log.directory && ReadCsv(Path.Combine(firstBlock, "events.csv")).Count == 3, "Repeated participant labels must not merge or overwrite sessions.");
                 Check(File.ReadAllText(Path.Combine(log.directory, "session.json")).Contains("Quest 3"), "Hardware adaptations must be recorded in the session manifest.");
 
-                var sixBlocks = new MemorabilityProtocol(new StudyConfiguration { participantId = "P007" });
+                var sixBlocks = new MemorabilityProtocol(new StudyConfiguration { participantId = "P007", group = 4 });
                 string participant = Path.Combine(root, "P007");
                 var sixBlockLog = new MemorabilitySessionLog(sixBlocks, null, 10, Path.Combine(root, "Study Sessions", "P007"), participant);
-                var sixBlockCoding = ReadCsv(Path.Combine(sixBlockLog.directory, "recall-coding.csv"));
-                Check(sixBlockCoding.Count == 133 && sixBlockCoding[0][12] == "block_label" &&
-                    sixBlockCoding.Skip(1).GroupBy(row => row[12]).Count(group => group.Count() == 22) == 6,
-                    "Six-block coding must distinguish the 22 gestures in each regular and LLM block.");
+                Check(Path.GetFileName(sixBlockLog.BlockDirectory(1)) == "Block_01_ED-LLM" &&
+                    !Directory.Exists(sixBlockLog.BlockDirectory(2)) && !File.Exists(Path.Combine(sixBlockLog.directory, "events.csv")),
+                    "Folders must follow the assigned block order and appear as blocks start.");
+                foreach (var block in sixBlocks.blocks) {
+                    int blockNumber = sixBlocks.BlockIndex + 1;
+                    string folder = sixBlockLog.BlockDirectory(blockNumber);
+                    sixBlockLog.Append("block_check", sixBlocks, 10);
+                    var blockCoding = ReadCsv(Path.Combine(folder, "recall-coding.csv"));
+                    Check(blockCoding.Count == 23 && blockCoding[0][12] == "block_label" &&
+                        blockCoding.Skip(1).All(row => row[12] == block.Label), "Each coding file must contain only its own block.");
+                    sixBlocks.SkipToRecall();
+                    sixBlockLog.AppendWoZ("block_check", sixBlocks, 10, null, 0);
+                    sixBlockLog.Timing("block_check", "test", sixBlocks);
+                    string blockId = blockNumber.ToString(CultureInfo.InvariantCulture);
+                    Check(ReadCsv(Path.Combine(folder, "events.csv")).Skip(1).All(row => row[6] == blockId) &&
+                        ReadCsv(Path.Combine(folder, "woz-events.csv")).Skip(1).All(row => row[4] == blockId) &&
+                        ReadCsv(Path.Combine(folder, "timing-events.csv")).Skip(1).All(row => row[5] == blockId),
+                        "Event, WoZ, and timing rows must match their block folder.");
+                    foreach (int referent in block.recallOrder) sixBlocks.CompleteResponse(10);
+                    if (sixBlocks.Phase == StudyPhase.BetweenBlocks) sixBlocks.AdvanceBoundary(10);
+                }
+                sixBlockLog.AppendRecording("late_recording_event", new GestureRecordingRecord { block = 1 });
+                sixBlockLog.AppendManualLlm(3, new string[19]);
+                sixBlockLog.AppendAiAudit(new AiAudit { block = 4, eventType = "test" });
+                Check(ReadCsv(Path.Combine(sixBlockLog.BlockDirectory(1), "recordings.csv")).Count == 2 &&
+                    ReadCsv(Path.Combine(sixBlockLog.BlockDirectory(6), "recordings.csv")).Count == 1 &&
+                    ReadCsv(Path.Combine(sixBlockLog.BlockDirectory(3), "manual-llm-events.csv")).Count == 2 &&
+                    File.Exists(Path.Combine(sixBlockLog.BlockDirectory(4), "ai-events-v1.jsonl")),
+                    "Recording and assistance logs must use their recorded block identities.");
                 string recordingRootPath = Path.GetRelativePath(sixBlockLog.directory, participant);
                 Check(Path.GetFullPath(Path.Combine(sixBlockLog.directory, recordingRootPath)) == participant &&
                     File.ReadAllText(Path.Combine(sixBlockLog.directory, "session.json")).Contains("participantRecordingsRelativePath"),

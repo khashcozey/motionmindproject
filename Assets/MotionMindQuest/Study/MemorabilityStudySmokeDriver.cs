@@ -245,12 +245,13 @@ namespace MotionMind.Study
             }
             Check(count == 308 && protocol.Responses == 308, "The six blocks must complete all 308 gesture response opportunities.");
             Check(checkedUdCreation, "UD creation path must be exercised.");
-            var events = File.ReadAllLines(Path.Combine(controller.Log.directory, "events.csv"));
+            var blockFolders = Enumerable.Range(1, protocol.blocks.Length).Select(controller.Log.BlockDirectory).ToArray();
+            var events = blockFolders.SelectMany(folder => File.ReadLines(Path.Combine(folder, "events.csv")).Skip(1)).ToArray();
             Check(events.Count(line => line.Contains("\"response_performed\"")) == 302, "Performed response markers must reach disk for animated responses.");
             Check(events.Count(line => line.Contains("\"llm_recall_feedback\",\"Correct\"")) == 1 &&
                 events.Count(line => line.Contains("\"llm_recall_feedback\",\"Incorrect\"")) == 2,
                 "Manual AI feedback must reach the session log in all three LLM blocks.");
-            var woz = File.ReadAllLines(Path.Combine(controller.Log.directory, "woz-events.csv"));
+            var woz = blockFolders.SelectMany(folder => File.ReadLines(Path.Combine(folder, "woz-events.csv")).Skip(1)).ToArray();
             Check(!woz.Any(line => line.Contains("\"ED\",\"Training\"") || line.Contains("\"XD\",\"Training\"")),
                 "ED/XD video viewings must not produce gesture or object-response records.");
             Check(woz.Count(line => line.Contains("\"Incorrect\"") && line.Contains("\"no_object_response\"")) == 5 &&
@@ -263,9 +264,16 @@ namespace MotionMind.Study
                 "Demonstration and redefinition must have separate events.");
             Check(events.Count(line => line.Contains("\"session_completed\"")) == 1, "Session completion must be recorded exactly once.");
             Check(events.Count(line => line.Contains("\"pilot_tutorial_placeholder\"")) == 88, "All assigned gesture blocks must explicitly log their pilot placeholders.");
-            var coding = File.ReadAllLines(Path.Combine(controller.Log.directory, "recall-coding.csv"));
-            Check(coding.Length == 133 && coding.Count(line => line.EndsWith("-LLM\"")) == 66,
+            var coding = blockFolders.SelectMany(folder => File.ReadLines(Path.Combine(folder, "recall-coding.csv")).Skip(1)).ToArray();
+            Check(coding.Length == 132 && coding.Count(line => line.EndsWith("-LLM\"")) == 66,
                 "All 132 recall coding rows must be exported with the regular and LLM blocks distinguished.");
+            for (int index = 0; index < blockFolders.Length; index++) {
+                var timing = File.ReadAllLines(Path.Combine(blockFolders[index], "timing-events.csv"));
+                string block = ",\"" + (index + 1) + "\",\"" + protocol.blocks[index].Label + "\",\"" + protocol.blocks[index].source + "\",";
+                Check(timing.Skip(1).All(line => line.Contains(block)) &&
+                    timing.Count(line => line.Contains("\"block_completed\"")) == 1,
+                    "Each timing log must contain only its own block and a single completion event.");
+            }
             Check(!string.IsNullOrEmpty(controller.phaseLabel.text) && controller.phaseLabel.text.Contains("complete"), "Participant display must show completion.");
         }
         void Check(bool success, string message) { assertions++; if (!success) throw new InvalidOperationException(message); }

@@ -882,7 +882,7 @@ namespace MotionMind.Study
             clipDirectory = Capture.Frozen == null ? null : Path.Combine(Log.directory, "attempts", Capture.Frozen.attemptId),
             unaidedObservation = UnaidedObservation };
         void WriteAiAudit(string type, string error) { if (Log == null) return; var item = CreateAudit(type); item.error = error; AppendAudit(item); }
-        void AppendAudit(AiAudit item) { File.AppendAllText(Path.Combine(Log.directory, "ai-events-v1.jsonl"), JsonUtility.ToJson(item) + "\n"); }
+        void AppendAudit(AiAudit item) => Log.AppendAiAudit(item);
 
         public void Next()
         {

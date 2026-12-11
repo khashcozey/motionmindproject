@@ -759,6 +759,8 @@ namespace MotionMind.Editor
                 EditorGUILayout.LabelField("Responses", protocol.Responses + " / " + protocol.TotalResponses);
                 EditorGUILayout.SelectableLabel(study.Log.directory, GUILayout.Height(28));
                 if (GUILayout.Button("Open session folder")) EditorUtility.RevealInFinder(study.Log.directory);
+                if (GUILayout.Button("Open current block logs"))
+                    EditorUtility.RevealInFinder(study.Log.BlockDirectory(protocol.BlockIndex + 1));
                 if (study.Log.participantRecordingDirectory != null && GUILayout.Button("Open participant recordings"))
                     EditorUtility.RevealInFinder(study.Log.participantRecordingDirectory);
             }
@@ -806,7 +808,7 @@ namespace MotionMind.Editor
                         Click(study, protocol.Phase == StudyPhase.RecallInstructions ? "begin_recall_clicked" : "begin_next_block_clicked", study.Next);
             }
             if (protocol.Phase == StudyPhase.Completed || protocol.Phase == StudyPhase.Aborted) {
-                EditorGUILayout.HelpBox("Session ended. Preserve the session folder and external recording. Code recall-coding.csv against each participant's learned/created gestures. Stop and restart Play for another participant.", MessageType.Info);
+                EditorGUILayout.HelpBox("Session ended. Preserve the session folder and external recording. Use the recall-coding.csv in each block folder to code that block. Stop and restart Play for another participant.", MessageType.Info);
                 return;
             }
             using (new EditorGUI.DisabledScope(protocol.Paused && !study.HeadsetReady))

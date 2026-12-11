@@ -139,9 +139,7 @@ namespace MotionMind.Study
                 (p.TrialIndex + 1).ToString(), p.ReferentId.ToString(), RecordingId ?? "", PreparedPath ?? "",
                 owner.Evaluation?.ToString() ?? "", PredictedId == 0 ? "Uncertain" : PredictedId.ToString(),
                 PredictedId == 0 ? "Uncertain" : ActionNames[PredictedId - 1], Confidence ?? "", ModelLabel ?? "", detail };
-            var line = new StringBuilder();
-            foreach (var value in fields) { if (line.Length > 0) line.Append(','); line.Append('"').Append((value ?? "").Replace("\"", "\"\"")).Append('"'); }
-            File.AppendAllText(Path.Combine(owner.Log.directory, "manual-llm-events.csv"), line.Append('\n').ToString());
+            owner.Log.AppendManualLlm(p.BlockIndex + 1, fields);
         }
         public void ResetTrial()
         {
